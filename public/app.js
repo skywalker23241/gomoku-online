@@ -1,5 +1,7 @@
 (() => {
-  const { defaultBoardSize, createEmptyBoard, checkWin, chooseComputerMove } = gomoku;
+  const {
+    defaultBoardSize, canExpand, isOutside, isOpenCell, createEmptyBoard, playMove, isDraw, checkWin, chooseComputerMove,
+  } = gomoku;
 
   // Persistent identity per tab (survives refresh, isolates different tabs)
   let playerId = sessionStorage.getItem('gomoku_player_id');
@@ -58,7 +60,6 @@
   const saveNicknameBtn = document.getElementById('saveNicknameBtn');
   const createRoomBtn = document.getElementById('createRoomBtn');
   const practiceBtn = document.getElementById('practiceBtn');
-  const boardSizeSelect = document.getElementById('boardSizeSelect');
   const roomCodeInput = document.getElementById('roomCodeInput');
   const joinRoomBtn = document.getElementById('joinRoomBtn');
   const refreshRoomsBtn = document.getElementById('refreshRoomsBtn');
@@ -98,6 +99,7 @@
   const rematchBtn = document.getElementById('rematchBtn');
 
   const boardCanvas = document.getElementById('boardCanvas');
+  const boardExpansionHint = document.getElementById('boardExpansionHint');
   const boardPosition = document.getElementById('boardPosition');
   const ctx = boardCanvas.getContext('2d');
 
@@ -359,8 +361,11 @@
         }
         const prevRoom = currentRoom;
         currentRoom = data.room;
-        if (prevRoom?.code !== currentRoom.code || prevRoom?.board.length !== currentRoom.board.length) {
+        if (prevRoom?.code !== currentRoom.code || prevRoom?.round !== currentRoom.round ||
+            prevRoom.board.length > currentRoom.board.length) {
           resetBoardCursor(currentRoom.board.length);
+        } else if (prevRoom.board.length < currentRoom.board.length) {
+          shiftBoardCursor((currentRoom.board.length - prevRoom.board.length) / 2);
         }
         if (!prevRoom || prevRoom.code !== currentRoom.code || prevRoom.round !== currentRoom.round ||
             prevRoom.turn !== currentRoom.turn || prevRoom.status !== currentRoom.status ||
@@ -495,7 +500,7 @@
 
   createRoomBtn.addEventListener('click', () => {
     syncNickname();
-    sendWS({ type: 'create_room', preferredColor: selectedColor(), boardSize: Number(boardSizeSelect.value) });
+    sendWS({ type: 'create_room', preferredColor: selectedColor() });
   });
 
   practiceBtn.addEventListener('click', () => {
@@ -608,7 +613,7 @@
   function startPracticeRound(role, previousRound) {
     clearTimeout(computerTimer);
     const name = nicknameInput.value.trim() || nickname;
-    const board = createEmptyBoard(previousRound?.board.length ?? Number(boardSizeSelect.value));
+    const board = createEmptyBoard();
     resetBoardCursor(board.length);
     currentRoom = {
       practice: true,
@@ -646,17 +651,23 @@
     if (winner !== 'draw') currentRoom.players[winner === 1 ? 'black' : 'white'].score++;
   }
 
-  function playPracticeMove({ row, col }) {
+  function playPracticeMove(cell) {
     const room = currentRoom;
     const color = room.turn;
-    room.board[row][col] = color;
-    room.history.push({ row, col, color });
+    const previousSize = room.board.length;
+    const move = playMove(room, cell.row, cell.col, color);
+    if (!move) return;
+    const { row, col } = move;
+    if (room.board.length !== previousSize) {
+      shiftBoardCursor(1);
+      resizeCanvas();
+    }
     room.winningLine = checkWin(room.board, row, col, color);
     playStoneSound();
     if (room.winningLine) {
       finishPractice(color, color === playerColor() ? '你获胜了' : '电脑获胜');
       if (color === playerColor()) playWinSound();
-    } else if (room.history.length === room.board.length ** 2) {
+    } else if (isDraw(room)) {
       finishPractice('draw', '双方平局');
     } else {
       room.turn = 3 - color;
@@ -747,6 +758,7 @@
     whiteScore.textContent = white ? white.score : 0;
 
     const isPlaying = currentRoom.status === 'playing';
+    boardExpansionHint.classList.toggle('hidden', !isPlaying || !canExpand(currentRoom.board.length));
     blackCard.classList.toggle('active-turn', isPlaying && currentRoom.turn === 1);
     whiteCard.classList.toggle('active-turn', isPlaying && currentRoom.turn === 2);
     blackTurnTag.classList.toggle('hidden', !(isPlaying && currentRoom.turn === 1));
@@ -830,8 +842,17 @@
     touchPreview = null;
   }
 
+  function shiftBoardCursor(offset) {
+    keyboardCell.row += offset;
+    keyboardCell.col += offset;
+    hoverCell = null;
+    touchPreview = null;
+  }
+
   function formatCell({ row, col }) {
-    return `${boardLetters[col]}${boardMetrics.boardSize - row}`;
+    const { boardSize } = boardMetrics;
+    if (isOutside(boardSize, row, col)) return `${boardLetters[col + 1]}${boardSize + 1 - row}（外围）`;
+    return `${boardLetters[col]}${boardSize - row}`;
   }
 
   function showTurnHint() {
@@ -854,10 +875,11 @@
     boardCanvas.height = Math.round(cssSize * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const pad = Math.max(19, cssSize * 0.057);
+    const margin = Math.max(19, cssSize * 0.057);
     const boardSize = currentRoom?.board.length ?? defaultBoardSize;
-    const cell = (cssSize - pad * 2) / (boardSize - 1);
-    boardMetrics = { size: cssSize, pad, cell, boardSize };
+    const border = Number(canExpand(boardSize));
+    const cell = (cssSize - margin * 2) / (boardSize - 1 + border * 2);
+    boardMetrics = { size: cssSize, pad: margin + border * cell, cell, boardSize, margin };
 
     drawBoard();
   }
@@ -868,7 +890,7 @@
   }
 
   function drawBoard() {
-    const { size, pad, cell, boardSize } = boardMetrics;
+    const { size, pad, cell, boardSize, margin = pad } = boardMetrics;
     const gridSpan = (boardSize - 1) * cell;
     if (!size) return;
 
@@ -888,8 +910,8 @@
       ctx.textBaseline = 'middle';
       for (let i = 0; i < boardSize; i++) {
         const pos = pad + i * cell;
-        ctx.fillText(boardLetters[i], pos, pad * 0.44);
-        ctx.fillText(String(boardSize - i), pad * 0.44, pos);
+        ctx.fillText(boardLetters[i], pos, margin * 0.44);
+        ctx.fillText(String(boardSize - i), margin * 0.44, pos);
       }
     }
 
@@ -913,6 +935,25 @@
     // Outer frame slightly thicker
     ctx.lineWidth = 1.25;
     ctx.strokeRect(pad, pad, gridSpan, gridSpan);
+
+    if (isExpansionActive()) {
+      const start = pad - cell;
+      const span = gridSpan + 2 * cell;
+      ctx.save();
+      ctx.strokeStyle = dark ? '#c2c2c2' : '#767676';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 4]);
+      ctx.strokeRect(start, start, span, span);
+      ctx.restore();
+      ctx.fillStyle = dark ? '#eee' : '#525252';
+      for (let i = 0; i < boardSize + 2; i++) {
+        const point = start + i * cell;
+        for (const edge of [start, start + span]) {
+          ctx.fillRect(point - 1, edge - 1, 2, 2);
+          ctx.fillRect(edge - 1, point - 1, 2, 2);
+        }
+      }
+    }
 
     // Star points (天元 & 四星位)
     const center = (boardSize - 1) / 2;
@@ -1049,7 +1090,8 @@
     const col = Math.round((x - pad) / cell);
     const row = Math.round((y - pad) / cell);
 
-    if (row < 0 || row >= boardSize || col < 0 || col >= boardSize) {
+    const border = Number(isExpansionActive());
+    if (row < -border || row >= boardSize + border || col < -border || col >= boardSize + border) {
       return null;
     }
 
@@ -1066,8 +1108,8 @@
     if (e.pointerType === 'touch') return;
     const cell = getCellFromEvent(e);
     const changed =
-      (cell?.row ?? -1) !== (hoverCell?.row ?? -1) ||
-      (cell?.col ?? -1) !== (hoverCell?.col ?? -1);
+      cell?.row !== hoverCell?.row ||
+      cell?.col !== hoverCell?.col;
     if (changed) {
       hoverCell = cell;
       drawBoard();
@@ -1081,9 +1123,13 @@
     }
   });
 
+  function isExpansionActive() {
+    return currentRoom?.status === 'playing' && canExpand(currentRoom.board.length);
+  }
+
   function canPlaceStone(cell) {
     if (!cell || currentRoom?.status !== 'playing') return false;
-    return currentRoom.turn === playerColor() && currentRoom.board[cell.row][cell.col] === 0;
+    return currentRoom.turn === playerColor() && isOpenCell(currentRoom.board, cell.row, cell.col);
   }
 
   function placeStone(cell) {
@@ -1091,7 +1137,7 @@
     touchPreview = null;
     getAudioCtx(); // Unlock audio on user gesture
     if (currentRoom.practice) playPracticeMove(cell);
-    else sendWS({ type: 'move', row: cell.row, col: cell.col });
+    else sendWS({ type: 'move', row: cell.row, col: cell.col, boardSize: currentRoom.board.length });
   }
 
   boardCanvas.addEventListener('pointerdown', (e) => {
@@ -1125,19 +1171,20 @@
   boardCanvas.addEventListener('keydown', (e) => {
     const directions = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
     const step = directions[e.key];
-    if (!Array.isArray(step) && e.key !== 'Enter' && e.key !== ' ') return;
+    if (!currentRoom || (!Array.isArray(step) && e.key !== 'Enter' && e.key !== ' ')) return;
     e.preventDefault();
     if (Array.isArray(step)) {
-      const last = boardMetrics.boardSize - 1;
-      keyboardCell.row = Math.max(0, Math.min(last, keyboardCell.row + step[0]));
-      keyboardCell.col = Math.max(0, Math.min(last, keyboardCell.col + step[1]));
+      const border = Number(isExpansionActive());
+      const last = boardMetrics.boardSize - 1 + border;
+      keyboardCell.row = Math.max(-border, Math.min(last, keyboardCell.row + step[0]));
+      keyboardCell.col = Math.max(-border, Math.min(last, keyboardCell.col + step[1]));
     } else if (showKeyboardCell) {
       placeStone(keyboardCell);
     }
     showKeyboardCell = true;
     hoverCell = null;
     const coordinate = formatCell(keyboardCell);
-    const stone = currentRoom?.board[keyboardCell.row][keyboardCell.col];
+    const stone = currentRoom.board[keyboardCell.row]?.[keyboardCell.col];
     const occupancy = stone === 1 ? '黑棋' : stone === 2 ? '白棋' : '空位';
     boardPosition.textContent = `${coordinate}，${occupancy}`;
     drawBoard();

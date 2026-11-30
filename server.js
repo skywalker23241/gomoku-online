@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { WebSocketServer } = require('ws');
-const { createEmptyBoard, checkWin } = require('./public/gomoku');
+const { createEmptyBoard, playMove, isDraw, checkWin } = require('./public/gomoku');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -344,7 +344,7 @@ function resetGameForNewRound(room, swapColors = false) {
     room.players.black = oldWhite;
     room.players.white = oldBlack;
   }
-  room.board = createEmptyBoard(room.board.length);
+  room.board = createEmptyBoard();
   room.history = [];
   room.turn = 1;
   room.winner = 0;
@@ -420,7 +420,7 @@ wss.on('connection', (ws) => {
         const room = {
           code,
           status: 'waiting',
-          board: createEmptyBoard(data.boardSize),
+          board: createEmptyBoard(),
           history: [],
           turn: 1,
           winner: 0,
@@ -522,7 +522,7 @@ wss.on('connection', (ws) => {
 
           // Start game if both seats filled
           if (room.players.black && room.players.white && room.status === 'waiting') {
-            room.board = createEmptyBoard(room.board.length);
+            room.board = createEmptyBoard();
             room.history = [];
             room.turn = 1;
             room.winner = 0;
@@ -573,26 +573,14 @@ wss.on('connection', (ws) => {
         else if (room.players.white?.playerId === clientInfo.playerId) myColor = 2;
         if (!myColor || room.turn !== myColor) break;
 
-        const row = Number(data.row);
-        const col = Number(data.col);
         const boardSize = room.board.length;
-        if (
-          !Number.isInteger(row) ||
-          !Number.isInteger(col) ||
-          row < 0 ||
-          row >= boardSize ||
-          col < 0 ||
-          col >= boardSize
-        ) {
-          break;
-        }
-        if (room.board[row][col] !== 0) break;
+        if (data.boardSize !== undefined && data.boardSize !== boardSize) break;
+        const move = playMove(room, data.row, data.col, myColor);
+        if (!move) break;
+        const { row, col } = move;
 
         // Clear any pending undo if opponent makes a move
         room.undoPending = null;
-
-        room.board[row][col] = myColor;
-        room.history.push({ row, col, color: myColor });
 
         const winningLine = checkWin(room.board, row, col, myColor);
         if (winningLine) {
@@ -604,7 +592,7 @@ wss.on('connection', (ws) => {
           room.scores[winnerPlayer.playerId] = (room.scores[winnerPlayer.playerId] || 0) + 1;
           broadcastRoomSystemMessage(room, `🎉 ${myColor === 1 ? '黑棋' : '白棋'} (${winnerPlayer.nickname}) 获胜！`);
           broadcastRoomState(room, { kind: 'win', row, col, color: myColor });
-        } else if (room.history.length >= boardSize * boardSize) {
+        } else if (isDraw(room)) {
           room.status = 'finished';
           room.winner = 'draw';
           room.winReason = '棋盘已满，双方平局！';
@@ -614,6 +602,7 @@ wss.on('connection', (ws) => {
           room.turn = myColor === 1 ? 2 : 1;
           broadcastRoomState(room, { kind: 'move', row, col, color: myColor });
         }
+        if (room.board.length !== boardSize) broadcastLobby();
         break;
       }
 
@@ -730,6 +719,7 @@ wss.on('connection', (ws) => {
           resetGameForNewRound(room, true);
           broadcastRoomSystemMessage(room, `🔄 第 ${room.round} 局开始！双方互换黑白先手`);
           broadcastRoomState(room, { kind: 'rematch_start' });
+          broadcastLobby();
         } else {
           broadcastRoomSystemMessage(room, `🔄 ${clientInfo.nickname} 邀请再来一局（互换先手）`);
           broadcastRoomState(room);

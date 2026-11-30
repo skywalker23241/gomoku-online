@@ -1,11 +1,55 @@
 const gomoku = (() => {
-  const boardSizes = [15, 19];
-  const defaultBoardSize = boardSizes[0];
+  const defaultBoardSize = 15;
+  const maxBoardSize = 25;
   const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
 
-  function createEmptyBoard(requestedSize = defaultBoardSize) {
-    const size = boardSizes.includes(requestedSize) ? requestedSize : defaultBoardSize;
+  function createEmptyBoard(size = defaultBoardSize) {
     return Array.from({ length: size }, () => Array(size).fill(0));
+  }
+
+  function canExpand(boardSize) {
+    return boardSize < maxBoardSize;
+  }
+
+  function isOutside(boardSize, row, col) {
+    return row < 0 || col < 0 || row >= boardSize || col >= boardSize;
+  }
+
+  function isOpenCell(board, row, col) {
+    if (!Number.isInteger(row) || !Number.isInteger(col)) return false;
+    const size = board.length;
+    if (!isOutside(size, row, col)) return board[row][col] === 0;
+    return canExpand(size) && row >= -1 && col >= -1 && row <= size && col <= size;
+  }
+
+  function expandBoard(board) {
+    const expanded = createEmptyBoard(board.length + 2);
+    for (const [row, cells] of board.entries()) {
+      expanded[row + 1] = [0, ...cells, 0];
+    }
+    return expanded;
+  }
+
+  function playMove(room, row, col, color) {
+    if (!isOpenCell(room.board, row, col)) return null;
+    if (isOutside(room.board.length, row, col)) {
+      room.board = expandBoard(room.board);
+      for (const move of room.history) {
+        move.row++;
+        move.col++;
+      }
+      row++;
+      col++;
+    }
+    const move = { row, col, color };
+    room.board[row][col] = color;
+    room.history.push(move);
+    return move;
+  }
+
+  function isDraw(room) {
+    const size = room.board.length;
+    return !canExpand(size) && room.history.length === size * size;
   }
 
   function trace(board, row, col, color, dr, dc) {
@@ -51,6 +95,14 @@ const gomoku = (() => {
   }
 
   function chooseComputerMove(board, color) {
+    const originalSize = board.length;
+    const border = Number(canExpand(originalSize));
+    const candidates = border ? expandBoard(board) : board;
+    const move = bestComputerMove(candidates, color, border);
+    return move && { row: move.row - border, col: move.col - border };
+  }
+
+  function bestComputerMove(board, color, border) {
     const size = board.length;
     const center = (size - 1) / 2;
     let best = null;
@@ -58,11 +110,13 @@ const gomoku = (() => {
     for (let row = 0; row < size; row++) {
       for (let col = 0; col < size; col++) {
         if (board[row][col] !== 0) continue;
+        const expands = border && (row === 0 || col === 0 || row === size - 1 || col === size - 1);
         const attack = scoreMove(board, row, col, color);
-        if (attack === Infinity) return { row, col };
+        if (attack === Infinity && !expands) return { row, col };
         const defense = scoreMove(board, row, col, 3 - color);
         const centerBonus = (size - Math.abs(row - center) - Math.abs(col - center)) / size;
-        const score = (defense === Infinity ? 100000 : attack + defense * 1.15) + centerBonus;
+        const tactics = attack === Infinity ? 200000 : defense === Infinity ? 100000 : attack + defense * 1.15;
+        const score = tactics + centerBonus - (expands ? 1 : 0);
         if (score > bestScore) {
           bestScore = score;
           best = { row, col };
@@ -72,7 +126,7 @@ const gomoku = (() => {
     return best;
   }
 
-  return { defaultBoardSize, createEmptyBoard, checkWin, chooseComputerMove };
+  return { defaultBoardSize, canExpand, isOutside, isOpenCell, createEmptyBoard, playMove, isDraw, checkWin, chooseComputerMove };
 })();
 
 if (typeof module !== 'undefined') module.exports = gomoku;

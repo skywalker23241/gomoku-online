@@ -55,13 +55,6 @@
                 <span>随机</span>
               </label>
             </fieldset>
-            <label class="board-size-picker" for="boardSizeSelect">
-              棋盘尺寸
-              <select id="boardSizeSelect">
-                <option value="15">15 × 15</option>
-                <option value="19">19 × 19</option>
-              </select>
-            </label>
             <div class="start-buttons">
               <button id="createRoomBtn" class="btn btn-primary">创建房间</button>
               <button id="practiceBtn" class="btn btn-secondary">人机对战</button>
@@ -144,6 +137,7 @@
           <div class="board-wrapper">
             <canvas id="boardCanvas" width="640" height="640" tabindex="0" aria-label="五子棋棋盘，使用方向键选择位置，按回车或空格落子"></canvas>
           </div>
+          <p id="boardExpansionHint" class="board-hint hidden">在外围虚线上的空位落子，棋盘会自动扩张。</p>
           <div id="boardPosition" class="sr-only" role="status"></div>
         </section>
 
@@ -231,6 +225,7 @@
       <summary>玩法与操作</summary>
       <ul>
         <li>黑棋先手，双方轮流在空白交叉点落子。</li>
+        <li>每局从 15 × 15 开始。在外围虚线上的点位落子，四边各扩一格，最大 25 × 25。悔棋保留已扩张的棋盘。</li>
         <li>横、竖或斜向连成五颗及以上即获胜。棋盘下满且无人获胜则为平局。</li>
         <li>创建房间后，分享房间号或邀请链接。加入时可以粘贴链接，房间坐满后仍可观战。</li>
         <li>用方向键选点，按回车或空格落子。联机悔棋需要对方同意，人机悔棋会撤回至你上一次落子前。</li>
