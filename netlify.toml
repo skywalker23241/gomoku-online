@@ -1,0 +1,11 @@
+[build]
+  publish = "public"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+[server]
+  path = ["/ws", "/api/info"]
+
+[server.scale]
+  max = 1

@@ -1,0 +1,903 @@
+(() => {
+  const BOARD_SIZE = 15;
+
+  // Persistent identity per tab (survives refresh, isolates different tabs)
+  let playerId = sessionStorage.getItem('gomoku_player_id');
+  if (!playerId) {
+    playerId = 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    sessionStorage.setItem('gomoku_player_id', playerId);
+  }
+
+  let nickname = localStorage.getItem('gomoku_nickname') || `棋友${Math.floor(100 + Math.random() * 900)}`;
+  let soundEnabled = localStorage.getItem('gomoku_sound') !== 'off';
+
+  // App state
+  let ws = null;
+  let reconnectTimer = null;
+  let currentRoom = null;
+  let hoverCell = null; // { row, col }
+  let keyboardCell = { row: 7, col: 7 };
+  let showKeyboardCell = false;
+  let lanIps = [];
+  let publicUrl = '';
+  let serverPort = location.port || (location.protocol === 'https:' ? 443 : 80);
+  let pendingAutoJoinRoom = new URLSearchParams(location.search).get('room') || sessionStorage.getItem('gomoku_active_room');
+
+  // DOM Elements
+  const connBadge = document.getElementById('connBadge');
+  const connText = document.getElementById('connText');
+  const soundToggleBtn = document.getElementById('soundToggleBtn');
+
+  const lobbyView = document.getElementById('lobbyView');
+  const gameView = document.getElementById('gameView');
+
+  const nicknameInput = document.getElementById('nicknameInput');
+  const saveNicknameBtn = document.getElementById('saveNicknameBtn');
+  const createRoomBtn = document.getElementById('createRoomBtn');
+  const roomCodeInput = document.getElementById('roomCodeInput');
+  const joinRoomBtn = document.getElementById('joinRoomBtn');
+  const refreshRoomsBtn = document.getElementById('refreshRoomsBtn');
+  const roomsList = document.getElementById('roomsList');
+  const lanInfoBox = document.getElementById('lanInfoBox');
+  const lanUrlText = document.getElementById('lanUrlText');
+  const copyLanUrlBtn = document.getElementById('copyLanUrlBtn');
+
+  const displayRoomCode = document.getElementById('displayRoomCode');
+  const displayRound = document.getElementById('displayRound');
+  const displaySpecs = document.getElementById('displaySpecs');
+  const copyInviteBtn = document.getElementById('copyInviteBtn');
+  const leaveRoomBtn = document.getElementById('leaveRoomBtn');
+
+  const blackCard = document.getElementById('blackCard');
+  const whiteCard = document.getElementById('whiteCard');
+  const blackName = document.getElementById('blackName');
+  const whiteName = document.getElementById('whiteName');
+  const blackScore = document.getElementById('blackScore');
+  const whiteScore = document.getElementById('whiteScore');
+  const blackTurnTag = document.getElementById('blackTurnTag');
+  const whiteTurnTag = document.getElementById('whiteTurnTag');
+
+  const statusMainText = document.getElementById('statusMainText');
+  const statusSubText = document.getElementById('statusSubText');
+  const undoPromptBox = document.getElementById('undoPromptBox');
+  const undoPromptText = document.getElementById('undoPromptText');
+  const acceptUndoBtn = document.getElementById('acceptUndoBtn');
+  const rejectUndoBtn = document.getElementById('rejectUndoBtn');
+
+  const swapColorBtn = document.getElementById('swapColorBtn');
+  const undoBtn = document.getElementById('undoBtn');
+  const resignBtn = document.getElementById('resignBtn');
+  const rematchBtn = document.getElementById('rematchBtn');
+
+  const boardCanvas = document.getElementById('boardCanvas');
+  const boardPosition = document.getElementById('boardPosition');
+  const ctx = boardCanvas.getContext('2d');
+
+  const chatMessages = document.getElementById('chatMessages');
+  const chatForm = document.getElementById('chatForm');
+  const chatInput = document.getElementById('chatInput');
+  const toastContainer = document.getElementById('toastContainer');
+
+  // Init UI
+  nicknameInput.value = nickname;
+  updateSoundButton();
+
+  // Audio Synthesizer (Web Audio API)
+  let audioCtx = null;
+  function getAudioCtx() {
+    if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function playStoneSound() {
+    if (!soundEnabled) return;
+    const ac = getAudioCtx();
+    if (!ac) return;
+    const now = ac.currentTime;
+
+    // Crisp wooden tap
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.065);
+
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + 0.075);
+  }
+
+  function playWinSound() {
+    if (!soundEnabled) return;
+    const ac = getAudioCtx();
+    if (!ac) return;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, idx) => {
+      const t = ac.currentTime + idx * 0.09;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.18, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
+
+  function updateSoundButton() {
+    soundToggleBtn.textContent = soundEnabled ? '音效开启' : '音效关闭';
+    soundToggleBtn.setAttribute('aria-label', '音效');
+    soundToggleBtn.setAttribute('aria-pressed', String(soundEnabled));
+  }
+
+  soundToggleBtn.addEventListener('click', () => {
+    soundEnabled = !soundEnabled;
+    localStorage.setItem('gomoku_sound', soundEnabled ? 'on' : 'off');
+    updateSoundButton();
+    showToast(soundEnabled ? '已开启落子音效' : '已静音');
+  });
+
+  // Toast helper
+  function showToast(msg) {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = msg;
+    toastContainer.appendChild(el);
+    setTimeout(() => {
+      el.remove();
+    }, 2600);
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch {}
+      ta.remove();
+      return ok;
+    }
+  }
+
+  // Fetch LAN / Public tunnel info for easy roommate pairing
+  function refreshServerInfo(retryIfNoPublic = false) {
+    fetch('/api/info')
+      .then((r) => r.json())
+      .then((info) => {
+        lanIps = info.lanIps || [];
+        serverPort = info.port || serverPort;
+        publicUrl = info.publicUrl || '';
+
+        const labelEl = lanInfoBox.querySelector('strong');
+        if (publicUrl) {
+          labelEl.textContent = '公网联机地址';
+          lanUrlText.textContent = publicUrl;
+          lanInfoBox.classList.remove('hidden');
+        } else if (location.hostname !== 'localhost' && location.hostname !== '127.0.0.1' && location.protocol === 'https:') {
+          labelEl.textContent = '公网联机地址';
+          lanUrlText.textContent = location.origin;
+          lanInfoBox.classList.remove('hidden');
+        } else if (lanIps.length > 0) {
+          labelEl.textContent = '局域网联机地址';
+          lanUrlText.textContent = `http://${lanIps[0]}:${serverPort}`;
+          lanInfoBox.classList.remove('hidden');
+          if (retryIfNoPublic) {
+            setTimeout(() => refreshServerInfo(false), 3500);
+          }
+        }
+      })
+      .catch(() => {});
+  }
+
+  refreshServerInfo(true);
+
+  copyLanUrlBtn.addEventListener('click', async () => {
+    const url = lanUrlText.textContent;
+    if (!url) return;
+    if (await copyText(url)) {
+      showToast('已复制联机地址！快发给室友吧');
+    }
+  });
+
+  function getInviteUrl(roomCode) {
+    const isLocalhost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    if (!isLocalhost) {
+      return `${location.origin}/?room=${roomCode}`;
+    }
+    if (publicUrl) {
+      return `${publicUrl}/?room=${roomCode}`;
+    }
+    if (lanIps.length > 0) {
+      return `http://${lanIps[0]}:${serverPort}/?room=${roomCode}`;
+    }
+    return `${location.origin}/?room=${roomCode}`;
+  }
+
+  // WebSocket Connection
+  function connectWS() {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${protocol}//${location.host}/ws`);
+
+    connBadge.className = 'conn-badge';
+    connText.textContent = '连接中...';
+
+    ws.addEventListener('open', () => {
+      connBadge.className = 'conn-badge connected';
+      connText.textContent = '已联机';
+      sendWS({ type: 'auth', playerId, nickname });
+    });
+
+    ws.addEventListener('message', (event) => {
+      let data;
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      handleServerMessage(data);
+    });
+
+    ws.addEventListener('close', () => {
+      connBadge.className = 'conn-badge disconnected';
+      connText.textContent = '重连中…';
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(connectWS, 2000);
+    });
+  }
+
+  function sendWS(payload) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }
+
+  function handleServerMessage(data) {
+    switch (data.type) {
+      case 'auth_ok': {
+        if (pendingAutoJoinRoom) {
+          const code = pendingAutoJoinRoom;
+          pendingAutoJoinRoom = null;
+          sendWS({ type: 'join_room', roomCode: code });
+        }
+        break;
+      }
+
+      case 'rooms_list': {
+        renderRoomsList(data.rooms || []);
+        break;
+      }
+
+      case 'room_state': {
+        const prevRoom = currentRoom;
+        currentRoom = data.room;
+        sessionStorage.setItem('gomoku_active_room', currentRoom.code);
+
+        // Update URL quietly so refresh keeps room
+        const url = new URL(location.href);
+        if (url.searchParams.get('room') !== currentRoom.code) {
+          url.searchParams.set('room', currentRoom.code);
+          history.replaceState(null, '', url.toString());
+        }
+
+        if (!prevRoom) {
+          chatMessages.innerHTML = '';
+        }
+
+        showGameView();
+        renderRoomState();
+
+        if (data.event) {
+          if (data.event.kind === 'move') playStoneSound();
+          if (data.event.kind === 'win') {
+            playStoneSound();
+            setTimeout(playWinSound, 120);
+          }
+        }
+        break;
+      }
+
+      case 'left_room': {
+        currentRoom = null;
+        sessionStorage.removeItem('gomoku_active_room');
+        const url = new URL(location.href);
+        url.searchParams.delete('room');
+        history.replaceState(null, '', url.toString());
+        showLobbyView();
+        break;
+      }
+
+      case 'chat_message': {
+        appendChatMessage(data.message);
+        break;
+      }
+
+      case 'error': {
+        showToast(data.message || '操作失败');
+        break;
+      }
+    }
+  }
+
+  function showLobbyView() {
+    lobbyView.classList.remove('hidden');
+    gameView.classList.add('hidden');
+  }
+
+  function showGameView() {
+    lobbyView.classList.add('hidden');
+    gameView.classList.remove('hidden');
+    resizeCanvas();
+  }
+
+  // Lobby rendering & events
+  function renderRoomsList(rooms) {
+    if (!rooms.length) {
+      roomsList.innerHTML = '<div class="empty-state">暂无在线房间，创建房间即可邀请好友。</div>';
+      return;
+    }
+
+    roomsList.innerHTML = '';
+    rooms.forEach((r) => {
+      const item = document.createElement('div');
+      item.className = 'room-item';
+
+      const statusText =
+        r.status === 'waiting'
+          ? '等待加入'
+          : r.status === 'playing'
+          ? `对局中 · 第 ${r.round} 局`
+          : '已结束';
+      const btnText = r.playerCount < 2 ? '加入对战' : '进入观战';
+
+      item.innerHTML = `
+        <div>
+          <div class="room-item-code">房间 ${escapeHtml(r.code)}</div>
+          <div class="room-item-meta">${escapeHtml(r.hostName)} · ${r.playerCount}/2 人 · ${statusText}</div>
+        </div>
+        <button class="btn ${r.playerCount < 2 ? 'btn-primary' : 'btn-secondary'}">${btnText}</button>
+      `;
+
+      item.querySelector('button').addEventListener('click', () => {
+        syncNickname();
+        sendWS({ type: 'join_room', roomCode: r.code });
+      });
+
+      roomsList.appendChild(item);
+    });
+  }
+
+  function syncNickname() {
+    const val = nicknameInput.value.trim().slice(0, 16);
+    if (val && val !== nickname) {
+      nickname = val;
+      localStorage.setItem('gomoku_nickname', nickname);
+      sendWS({ type: 'update_nickname', nickname });
+    }
+  }
+
+  saveNicknameBtn.addEventListener('click', () => {
+    const val = nicknameInput.value.trim().slice(0, 16);
+    if (!val) {
+      showToast('昵称不能为空');
+      return;
+    }
+    nickname = val;
+    localStorage.setItem('gomoku_nickname', nickname);
+    sendWS({ type: 'update_nickname', nickname });
+    showToast('昵称已更新');
+  });
+
+  createRoomBtn.addEventListener('click', () => {
+    syncNickname();
+    const pref = document.querySelector('input[name="prefColor"]:checked')?.value || 'black';
+    sendWS({ type: 'create_room', preferredColor: pref });
+  });
+
+  joinRoomBtn.addEventListener('click', () => {
+    const code = roomCodeInput.value.trim();
+    if (!code) {
+      showToast('请输入房间号');
+      return;
+    }
+    syncNickname();
+    sendWS({ type: 'join_room', roomCode: code });
+  });
+
+  roomCodeInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') joinRoomBtn.click();
+  });
+
+  refreshRoomsBtn.addEventListener('click', () => {
+    sendWS({ type: 'get_rooms' });
+  });
+
+  // Room controls
+  copyInviteBtn.addEventListener('click', async () => {
+    if (!currentRoom) return;
+    const link = getInviteUrl(currentRoom.code);
+    if (await copyText(link)) {
+      showToast(`已复制邀请链接（房间 ${currentRoom.code}）`);
+    }
+  });
+
+  leaveRoomBtn.addEventListener('click', () => {
+    if (currentRoom?.status === 'playing' && currentRoom.myRole !== 'spectator') {
+      if (!confirm('对局正在进行中，离开房间将判负，确定离开吗？')) return;
+    }
+    sendWS({ type: 'leave_room' });
+  });
+
+  swapColorBtn.addEventListener('click', () => {
+    sendWS({ type: 'swap_waiting_color' });
+  });
+
+  undoBtn.addEventListener('click', () => {
+    sendWS({ type: 'request_undo' });
+  });
+
+  acceptUndoBtn.addEventListener('click', () => {
+    sendWS({ type: 'respond_undo', accept: true });
+  });
+
+  rejectUndoBtn.addEventListener('click', () => {
+    sendWS({ type: 'respond_undo', accept: false });
+  });
+
+  resignBtn.addEventListener('click', () => {
+    if (confirm('确定要认输吗？')) {
+      sendWS({ type: 'resign' });
+    }
+  });
+
+  rematchBtn.addEventListener('click', () => {
+    sendWS({ type: 'request_rematch' });
+  });
+
+  // Chat
+  chatForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = chatInput.value.trim();
+    if (!text) return;
+    sendWS({ type: 'chat', text });
+    chatInput.value = '';
+  });
+
+  document.querySelectorAll('.phrase-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sendWS({ type: 'chat', text: btn.dataset.text });
+    });
+  });
+
+  function appendChatMessage(msg) {
+    const el = document.createElement('div');
+    if (msg.system) {
+      el.className = 'chat-msg system';
+      el.textContent = msg.text;
+    } else {
+      el.className = 'chat-msg';
+      const roleTag = msg.role === 'black' ? '⚫' : msg.role === 'white' ? '⚪' : '👁';
+      el.innerHTML = `
+        <div class="chat-msg-header">
+          <span class="chat-sender">${roleTag} ${escapeHtml(msg.sender)}</span>
+          <span class="chat-time">${escapeHtml(msg.time || '')}</span>
+        </div>
+        <div class="chat-bubble">${escapeHtml(msg.text)}</div>
+      `;
+    }
+    chatMessages.appendChild(el);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  // Render Room State
+  function renderRoomState() {
+    if (!currentRoom) return;
+
+    displayRoomCode.textContent = currentRoom.code;
+    displayRound.textContent = `第 ${currentRoom.round} 局`;
+
+    if (currentRoom.spectatorCount > 0) {
+      displaySpecs.textContent = `${currentRoom.spectatorCount} 人观战`;
+      displaySpecs.classList.remove('hidden');
+    } else {
+      displaySpecs.classList.add('hidden');
+    }
+
+    const { black, white } = currentRoom.players;
+
+    // Black Card
+    blackName.textContent = black
+      ? `${black.nickname}${currentRoom.myRole === 'black' ? ' (我)' : ''}${!black.connected ? ' [掉线]' : ''}`
+      : '等待加入';
+    blackScore.textContent = black ? black.score : 0;
+
+    // White Card
+    whiteName.textContent = white
+      ? `${white.nickname}${currentRoom.myRole === 'white' ? ' (我)' : ''}${!white.connected ? ' [掉线]' : ''}`
+      : '等待加入';
+    whiteScore.textContent = white ? white.score : 0;
+
+    const isPlaying = currentRoom.status === 'playing';
+    blackCard.classList.toggle('active-turn', isPlaying && currentRoom.turn === 1);
+    whiteCard.classList.toggle('active-turn', isPlaying && currentRoom.turn === 2);
+    blackTurnTag.classList.toggle('hidden', !(isPlaying && currentRoom.turn === 1));
+    whiteTurnTag.classList.toggle('hidden', !(isPlaying && currentRoom.turn === 2));
+
+    // Status Banner
+    if (currentRoom.status === 'waiting') {
+      statusMainText.textContent = '等待对手加入';
+      statusSubText.textContent = '分享房间号或邀请链接，邀请好友对弈';
+    } else if (currentRoom.status === 'playing') {
+      const turnColor = currentRoom.turn === 1 ? 'black' : 'white';
+      const turnLabel = currentRoom.turn === 1 ? '黑棋' : '白棋';
+      if (currentRoom.myRole === turnColor) {
+        statusMainText.textContent = `轮到你落子（${turnLabel}）`;
+        statusSubText.textContent = `第 ${currentRoom.history.length + 1} 手 · 点击棋盘交叉点落子`;
+      } else if (currentRoom.myRole === 'spectator') {
+        statusMainText.textContent = `观战中 · ${turnLabel}思考中`;
+        statusSubText.textContent = `已落子 ${currentRoom.history.length} 手`;
+      } else {
+        statusMainText.textContent = `等待对方落子（${turnLabel}）`;
+        statusSubText.textContent = `已落子 ${currentRoom.history.length} 手`;
+      }
+    } else if (currentRoom.status === 'finished') {
+      statusMainText.textContent = currentRoom.winner === 'draw' ? '双方平局' : currentRoom.winReason;
+      statusSubText.textContent = `本局共 ${currentRoom.history.length} 手`;
+    }
+
+    // Undo prompt
+    const pending = currentRoom.undoPending;
+    if (pending && currentRoom.myRole !== 'spectator' && pending.requesterRole !== currentRoom.myRole) {
+      undoPromptBox.classList.remove('hidden');
+      undoPromptText.textContent = `${pending.requesterName} 请求悔棋（撤回 ${pending.steps} 步），是否同意？`;
+    } else {
+      undoPromptBox.classList.add('hidden');
+    }
+
+    // Action Buttons
+    const isPlayer = currentRoom.myRole === 'black' || currentRoom.myRole === 'white';
+    const canSwap = currentRoom.status === 'waiting' && isPlayer && (!black || !white);
+    swapColorBtn.classList.toggle('hidden', !canSwap);
+
+    const myColorNum = currentRoom.myRole === 'black' ? 1 : currentRoom.myRole === 'white' ? 2 : 0;
+    const hasMyMove = currentRoom.history.some((m) => m.color === myColorNum);
+    undoBtn.disabled = !(isPlaying && isPlayer && hasMyMove && !pending);
+    resignBtn.disabled = !(isPlaying && isPlayer);
+
+    if (currentRoom.status === 'finished' && isPlayer && black && white) {
+      rematchBtn.classList.remove('hidden');
+      const iRequested = currentRoom.rematchRequests.includes(currentRoom.myRole);
+      const oppRole = currentRoom.myRole === 'black' ? 'white' : 'black';
+      const oppRequested = currentRoom.rematchRequests.includes(oppRole);
+      if (iRequested) {
+        rematchBtn.disabled = true;
+        rematchBtn.textContent = '等待对方确认';
+      } else if (oppRequested) {
+        rematchBtn.disabled = false;
+        rematchBtn.textContent = '接受再战邀请';
+      } else {
+        rematchBtn.disabled = false;
+        rematchBtn.textContent = '再来一局（互换先手）';
+      }
+    } else {
+      rematchBtn.classList.add('hidden');
+    }
+
+    drawBoard();
+  }
+
+  // Board Geometry & Drawing
+  let boardMetrics = { size: 600, pad: 34, cell: 38 };
+
+  function resizeCanvas() {
+    const wrapper = boardCanvas.parentElement;
+    if (!wrapper) return;
+    const cssSize = boardCanvas.clientWidth;
+    if (cssSize <= 0) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    boardCanvas.width = Math.round(cssSize * dpr);
+    boardCanvas.height = Math.round(cssSize * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const pad = Math.max(19, cssSize * 0.057);
+    const cell = (cssSize - pad * 2) / (BOARD_SIZE - 1);
+    boardMetrics = { size: cssSize, pad, cell };
+
+    drawBoard();
+  }
+
+  window.addEventListener('resize', resizeCanvas);
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(resizeCanvas).observe(boardCanvas);
+  }
+
+  function drawBoard() {
+    const { size, pad, cell } = boardMetrics;
+    if (!size) return;
+
+    const bgGrad = ctx.createLinearGradient(0, 0, size, size);
+    bgGrad.addColorStop(0, '#fafafa');
+    bgGrad.addColorStop(0.55, '#e6e6e6');
+    bgGrad.addColorStop(1, '#cbcbcb');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Coordinates
+    ctx.fillStyle = '#505050';
+    ctx.font = `${Math.max(9, Math.round(cell * 0.28))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const letters = 'ABCDEFGHIJKLMNO';
+    for (let i = 0; i < BOARD_SIZE; i++) {
+      const pos = pad + i * cell;
+      ctx.fillText(letters[i], pos, pad * 0.44);
+      ctx.fillText(String(BOARD_SIZE - i), pad * 0.44, pos);
+    }
+
+    // Grid lines
+    ctx.strokeStyle = '#747474';
+    ctx.lineWidth = 0.85;
+    for (let i = 0; i < BOARD_SIZE; i++) {
+      const p = pad + i * cell;
+
+      ctx.beginPath();
+      ctx.moveTo(pad, p);
+      ctx.lineTo(pad + (BOARD_SIZE - 1) * cell, p);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(p, pad);
+      ctx.lineTo(p, pad + (BOARD_SIZE - 1) * cell);
+      ctx.stroke();
+    }
+
+    // Outer frame slightly thicker
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(pad, pad, (BOARD_SIZE - 1) * cell, (BOARD_SIZE - 1) * cell);
+
+    // Star points (天元 & 四星位)
+    const stars = [
+      [3, 3],
+      [3, 11],
+      [7, 7],
+      [11, 3],
+      [11, 11],
+    ];
+    ctx.fillStyle = '#333';
+    for (const [r, c] of stars) {
+      ctx.beginPath();
+      ctx.arc(pad + c * cell, pad + r * cell, Math.max(2, cell * 0.085), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (!currentRoom) return;
+
+    const board = currentRoom.board;
+    const stoneRadius = cell * 0.43;
+
+    // Draw stones
+    for (let r = 0; r < BOARD_SIZE; r++) {
+      for (let c = 0; c < BOARD_SIZE; c++) {
+        const val = board[r][c];
+        if (val === 1 || val === 2) {
+          drawStone(pad + c * cell, pad + r * cell, stoneRadius, val, 1);
+        }
+      }
+    }
+
+    // Hover preview stone
+    const myColorNum = currentRoom.myRole === 'black' ? 1 : currentRoom.myRole === 'white' ? 2 : 0;
+    const canPlace =
+      currentRoom.status === 'playing' &&
+      myColorNum !== 0 &&
+      currentRoom.turn === myColorNum &&
+      hoverCell &&
+      board[hoverCell.row][hoverCell.col] === 0;
+
+    if (canPlace) {
+      const hx = pad + hoverCell.col * cell;
+      const hy = pad + hoverCell.row * cell;
+      drawStone(hx, hy, stoneRadius, myColorNum, 0.42);
+    }
+
+    // Last move marker
+    if (currentRoom.history.length > 0) {
+      const last = currentRoom.history[currentRoom.history.length - 1];
+      const lx = pad + last.col * cell;
+      const ly = pad + last.row * cell;
+      ctx.strokeStyle = last.color === 1 ? '#fff' : '#222';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(lx, ly, Math.max(2.3, stoneRadius * 0.27), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Winning line highlight
+    if (currentRoom.winningLine && currentRoom.winningLine.length >= 5) {
+      const line = currentRoom.winningLine;
+      const first = line[0];
+      const last = line[line.length - 1];
+
+      ctx.save();
+      ctx.strokeStyle = currentRoom.winner === 1 ? '#fff' : '#171717';
+      ctx.lineWidth = Math.max(4, cell * 0.14);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pad + first.col * cell, pad + first.row * cell);
+      ctx.lineTo(pad + last.col * cell, pad + last.row * cell);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#444';
+      ctx.lineWidth = 1.5;
+      for (const pt of line) {
+        ctx.beginPath();
+        ctx.arc(pad + pt.col * cell, pad + pt.row * cell, stoneRadius + 2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (showKeyboardCell) {
+      const x = pad + keyboardCell.col * cell;
+      const y = pad + keyboardCell.row * cell;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#fff';
+      ctx.strokeRect(x - stoneRadius, y - stoneRadius, stoneRadius * 2, stoneRadius * 2);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#171717';
+      ctx.strokeRect(x - stoneRadius, y - stoneRadius, stoneRadius * 2, stoneRadius * 2);
+    }
+  }
+
+  function drawStone(x, y, radius, color, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    if (alpha === 1) {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.34)';
+      ctx.shadowBlur = radius * 0.38;
+      ctx.shadowOffsetX = radius * 0.12;
+      ctx.shadowOffsetY = radius * 0.18;
+    }
+
+    const grad = ctx.createRadialGradient(
+      x - radius * 0.32,
+      y - radius * 0.32,
+      radius * 0.08,
+      x,
+      y,
+      radius
+    );
+
+    if (color === 1) {
+      grad.addColorStop(0, '#6a6a6a');
+      grad.addColorStop(0.35, '#2b2b2b');
+      grad.addColorStop(1, '#0e0e0e');
+    } else {
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.7, '#efefef');
+      grad.addColorStop(1, '#bdbdbd');
+    }
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function getCellFromEvent(e) {
+    const rect = boardCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const { pad, cell } = boardMetrics;
+
+    const col = Math.round((x - pad) / cell);
+    const row = Math.round((y - pad) / cell);
+
+    if (row < 0 || row >= BOARD_SIZE || col < 0 || col >= BOARD_SIZE) {
+      return null;
+    }
+
+    const dx = x - (pad + col * cell);
+    const dy = y - (pad + row * cell);
+    if (Math.hypot(dx, dy) > cell * 0.48) {
+      return null;
+    }
+
+    return { row, col };
+  }
+
+  boardCanvas.addEventListener('mousemove', (e) => {
+    const cell = getCellFromEvent(e);
+    const changed =
+      (cell?.row ?? -1) !== (hoverCell?.row ?? -1) ||
+      (cell?.col ?? -1) !== (hoverCell?.col ?? -1);
+    if (changed) {
+      hoverCell = cell;
+      drawBoard();
+    }
+  });
+
+  boardCanvas.addEventListener('mouseleave', () => {
+    if (hoverCell) {
+      hoverCell = null;
+      drawBoard();
+    }
+  });
+
+  function placeStone(cell) {
+    if (!currentRoom || currentRoom.status !== 'playing') return;
+    const myColorNum = currentRoom.myRole === 'black' ? 1 : currentRoom.myRole === 'white' ? 2 : 0;
+    if (!myColorNum || currentRoom.turn !== myColorNum) return;
+
+    if (!cell) return;
+    if (currentRoom.board[cell.row][cell.col] !== 0) return;
+
+    getAudioCtx(); // Unlock audio on user gesture
+    sendWS({ type: 'move', row: cell.row, col: cell.col });
+  }
+
+  boardCanvas.addEventListener('click', (e) => placeStone(getCellFromEvent(e)));
+  boardCanvas.addEventListener('blur', () => {
+    showKeyboardCell = false;
+    drawBoard();
+  });
+  boardCanvas.addEventListener('keydown', (e) => {
+    const directions = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+    const step = directions[e.key];
+    if (!Array.isArray(step) && e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    if (Array.isArray(step)) {
+      keyboardCell.row = Math.max(0, Math.min(BOARD_SIZE - 1, keyboardCell.row + step[0]));
+      keyboardCell.col = Math.max(0, Math.min(BOARD_SIZE - 1, keyboardCell.col + step[1]));
+    } else if (showKeyboardCell) {
+      placeStone(keyboardCell);
+    }
+    showKeyboardCell = true;
+    hoverCell = null;
+    const coordinate = `${'ABCDEFGHIJKLMNO'[keyboardCell.col]}${BOARD_SIZE - keyboardCell.row}`;
+    const stone = currentRoom?.board[keyboardCell.row][keyboardCell.col];
+    const occupancy = stone === 1 ? '黑棋' : stone === 2 ? '白棋' : '空位';
+    boardPosition.textContent = `${coordinate}，${occupancy}`;
+    drawBoard();
+  });
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // Start WebSocket
+  connectWS();
+})();

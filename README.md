@@ -1,0 +1,20 @@
+# 五子棋在线对弈
+
+15 × 15 实时双人五子棋，支持房间邀请、观战、聊天、悔棋和再战。
+
+## 本地运行
+
+```sh
+npm ci
+npm start
+```
+
+打开 `http://localhost:3000`。同一局域网的玩家可以访问终端显示的局域网地址。Windows 公网联机脚本需要在 `bin/cloudflared.exe` 放置 [Cloudflare 官方 Windows 客户端](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)。
+
+## 部署到 Netlify
+
+1. 在支持 Netlify Server Early Access 的团队中，从 GitHub 导入此仓库。[Netlify Server 文档](https://docs.netlify.com/build/server/)
+2. 使用仓库内的 `netlify.toml` 部署。它指定了前端目录 `public`，并用 Node.js 24 提供同域 `/ws` WebSocket 和 `/api/info`。无需额外的构建命令。
+3. 部署后，用两个浏览器窗口打开站点。一个窗口创建房间，另一个通过邀请链接加入，双方各落一手确认联机。
+
+房间及对局保存在单个实例的内存中。部署配置将实例上限设为 1。实例重启或替换时，现有房间和棋局会清空。

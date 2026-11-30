@@ -1,0 +1,21 @@
+{
+  "name": "gomoku-online",
+  "version": "1.0.0",
+  "description": "Simple online Gomoku (五子棋) battle web app for local/LAN and web play",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "public": "node start-public.js"
+  },
+  "keywords": [
+    "gomoku",
+    "websocket",
+    "game"
+  ],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "ws": "^8.23.0"
+  }
+}
