@@ -23,6 +23,31 @@ test('the computer plays a winning move before blocking the opponent', () => {
   assert.equal(board[0][4], 0);
 });
 
+test('the computer takes a gapped double four through an opposing open three', () => {
+  const board = createEmptyBoard();
+  for (const [row, col] of [[9, 3], [9, 4], [10, 4], [11, 5], [11, 6], [4, 10]]) board[row][col] = 1;
+  for (const [row, col] of [[7, 4], [7, 5], [7, 8], [4, 7], [5, 7], [8, 7]]) board[row][col] = 2;
+  const snapshot = structuredClone(board);
+  const move = chooseComputerMove(board, 2);
+  assert.deepEqual(move, { row: 7, col: 7 });
+  assert.deepEqual(board, snapshot);
+
+  board[move.row][move.col] = 2;
+  const gaps = [{ row: 7, col: 6 }, { row: 6, col: 7 }];
+  for (const [index, blocked] of gaps.entries()) {
+    board[blocked.row][blocked.col] = 1;
+    assert.deepEqual(chooseComputerMove(board, 2), gaps[1 - index]);
+    board[blocked.row][blocked.col] = 0;
+  }
+});
+
+test('the computer looks ahead to start a forcing attack', () => {
+  const room = { board: createEmptyBoard(), history: [] };
+  const opening = [[7, 7], [9, 7], [8, 6], [9, 5], [9, 6], [10, 6], [8, 8], [11, 7], [8, 4], [8, 5], [12, 8]];
+  for (const [turn, [row, col]] of opening.entries()) playMove(room, row, col, turn % 2 + 1);
+  assert.deepEqual(chooseComputerMove(room.board, 2), { row: 10, col: 5 });
+});
+
 test('the computer opens at the center and skips a full board', () => {
   const board = createEmptyBoard();
   assert.deepEqual(chooseComputerMove(board, 1), { row: 7, col: 7 });
