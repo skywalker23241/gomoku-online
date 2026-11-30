@@ -26,11 +26,7 @@
     <main id="lobbyView" class="lobby-container">
       <section class="lobby-grid" aria-label="对弈大厅">
         <div class="lobby-hero">
-          <div class="hero-art" aria-hidden="true">
-            <div class="hero-grid"></div>
-            <div class="hero-stone hero-stone-black"></div>
-            <div class="hero-stone hero-stone-white"></div>
-          </div>
+          <img class="hero-art" src="/gomoku-studio.webp" alt="" width="1440" height="900" fetchpriority="high" />
           <div class="hero-copy">
             <h1>五子棋对弈</h1>
             <p>双人联机与人机对战</p>
@@ -136,6 +132,7 @@
         <section class="board-section" aria-label="棋盘">
           <div class="board-wrapper">
             <canvas id="boardCanvas" width="640" height="640" tabindex="0" aria-label="五子棋棋盘，使用方向键选择位置，按回车或空格落子"></canvas>
+            <span id="moveRipple" aria-hidden="true"></span>
             <section id="gameResult" class="game-result hidden" aria-labelledby="resultTitle">
               <div class="result-card">
                 <div class="result-emblem" aria-hidden="true">

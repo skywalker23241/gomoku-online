@@ -11,6 +11,7 @@ const isLocalServer = require.main === module;
 let publicUrl = process.env.PUBLIC_URL || '';
 
 const MIME_TYPES = {
+  '.webp': 'image/webp',
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',

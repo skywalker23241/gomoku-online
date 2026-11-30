@@ -100,6 +100,7 @@
   const rematchBtn = document.getElementById('rematchBtn');
 
   const boardCanvas = document.getElementById('boardCanvas');
+  const moveRipple = document.getElementById('moveRipple');
   const gameResult = document.getElementById('gameResult');
   const resultTitle = document.getElementById('resultTitle');
   const viewBoardBtn = document.getElementById('viewBoardBtn');
@@ -393,7 +394,10 @@
         renderRoomState();
 
         if (data.event) {
-          if (data.event.kind === 'move') playStoneSound();
+          if (data.event.kind === 'move') {
+            playStoneSound();
+            showLandingRipple(data.event.row, data.event.col);
+          }
           if (data.event.kind === 'win') {
             playStoneSound();
             setTimeout(playWinSound, 120);
@@ -714,6 +718,7 @@
       room.turn = 3 - color;
     }
     renderRoomState();
+    if (room.status === 'playing') showLandingRipple(row, col);
     scheduleComputerMove();
   }
 
@@ -1085,6 +1090,19 @@
     }
   }
 
+  function showLandingRipple(row, col) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const { pad, cell } = boardMetrics;
+    moveRipple.style.left = `${boardCanvas.offsetLeft + pad + col * cell}px`;
+    moveRipple.style.top = `${boardCanvas.offsetTop + pad + row * cell}px`;
+    moveRipple.style.width = moveRipple.style.height = `${cell}px`;
+    for (const animation of moveRipple.getAnimations()) animation.cancel();
+    moveRipple.animate([
+      { opacity: .85, transform: 'translate(-50%, -50%) scale(.8)' },
+      { opacity: 0, transform: 'translate(-50%, -50%) scale(1.38)' },
+    ], { duration: 290, easing: 'ease-out' });
+  }
+
   function drawStone(x, y, radius, color, alpha) {
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -1106,13 +1124,15 @@
     );
 
     if (color === 1) {
-      grad.addColorStop(0, '#6a6a6a');
-      grad.addColorStop(0.35, '#2b2b2b');
-      grad.addColorStop(1, '#0e0e0e');
+      grad.addColorStop(0, '#646464');
+      grad.addColorStop(0.32, '#393939');
+      grad.addColorStop(0.84, '#101010');
+      grad.addColorStop(1, '#363636');
     } else {
       grad.addColorStop(0, '#ffffff');
-      grad.addColorStop(0.7, '#efefef');
-      grad.addColorStop(1, '#bdbdbd');
+      grad.addColorStop(0.45, '#f6f6f6');
+      grad.addColorStop(0.89, '#c4c4c4');
+      grad.addColorStop(1, '#ababab');
     }
 
     ctx.fillStyle = grad;
@@ -1120,6 +1140,13 @@
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
 
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = color === 1 ? '#ffffff45' : '#ffffffe0';
+    ctx.lineWidth = Math.max(.65, radius * .075);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(x, y, radius * .79, Math.PI * 1.17, Math.PI * 1.49);
+    ctx.stroke();
     ctx.restore();
   }
 
