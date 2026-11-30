@@ -3,9 +3,9 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { WebSocketServer } = require('ws');
+const { BOARD_SIZE, createEmptyBoard, checkWin } = require('./public/gomoku');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BOARD_SIZE = 15;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const isLocalServer = require.main === module;
 let publicUrl = process.env.PUBLIC_URL || '';
@@ -117,48 +117,12 @@ const wss = new WebSocketServer({ server });
 const rooms = new Map(); // roomCode -> Room
 const clients = new Map(); // ws -> { playerId, nickname, roomCode }
 
-function createEmptyBoard() {
-  return Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(0));
-}
-
 function generateRoomCode() {
   for (let i = 0; i < 100; i++) {
     const code = String(Math.floor(1000 + Math.random() * 9000));
     if (!rooms.has(code)) return code;
   }
   return String(Date.now()).slice(-6);
-}
-
-function checkWin(board, row, col, color) {
-  const directions = [
-    [0, 1],  // horizontal
-    [1, 0],  // vertical
-    [1, 1],  // diagonal \
-    [1, -1], // diagonal /
-  ];
-
-  for (const [dr, dc] of directions) {
-    const line = [{ row, col }];
-
-    for (let step = 1; step < BOARD_SIZE; step++) {
-      const r = row + dr * step;
-      const c = col + dc * step;
-      if (r < 0 || r >= BOARD_SIZE || c < 0 || c >= BOARD_SIZE || board[r][c] !== color) break;
-      line.push({ row: r, col: c });
-    }
-
-    for (let step = 1; step < BOARD_SIZE; step++) {
-      const r = row - dr * step;
-      const c = col - dc * step;
-      if (r < 0 || r >= BOARD_SIZE || c < 0 || c >= BOARD_SIZE || board[r][c] !== color) break;
-      line.unshift({ row: r, col: c });
-    }
-
-    if (line.length >= 5) {
-      return line;
-    }
-  }
-  return null;
 }
 
 function send(ws, payload) {

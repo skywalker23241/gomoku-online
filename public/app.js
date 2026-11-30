@@ -1,5 +1,5 @@
 (() => {
-  const BOARD_SIZE = 15;
+  const { BOARD_SIZE, createEmptyBoard, checkWin, chooseComputerMove } = gomoku;
 
   // Persistent identity per tab (survives refresh, isolates different tabs)
   let playerId = sessionStorage.getItem('gomoku_player_id');
@@ -34,6 +34,7 @@
   let ws = null;
   let reconnectTimer = null;
   let currentRoom = null;
+  let computerTimer;
   let hoverCell = null; // { row, col }
   let touchPreview = null;
   let boardPointerType = '';
@@ -56,6 +57,7 @@
   const nicknameInput = document.getElementById('nicknameInput');
   const saveNicknameBtn = document.getElementById('saveNicknameBtn');
   const createRoomBtn = document.getElementById('createRoomBtn');
+  const practiceBtn = document.getElementById('practiceBtn');
   const roomCodeInput = document.getElementById('roomCodeInput');
   const joinRoomBtn = document.getElementById('joinRoomBtn');
   const refreshRoomsBtn = document.getElementById('refreshRoomsBtn');
@@ -65,6 +67,8 @@
   const copyLanUrlBtn = document.getElementById('copyLanUrlBtn');
 
   const displayRoomCode = document.getElementById('displayRoomCode');
+  const roomTitle = document.getElementById('roomTitle');
+  const roomTitleLabel = document.getElementById('roomTitleLabel');
   const displayRound = document.getElementById('displayRound');
   const displaySpecs = document.getElementById('displaySpecs');
   const copyInviteBtn = document.getElementById('copyInviteBtn');
@@ -316,6 +320,9 @@
     ws.addEventListener('close', () => {
       connBadge.className = 'conn-badge disconnected';
       connText.textContent = '重连中…';
+      if (!currentRoom || currentRoom.practice) {
+        roomsList.innerHTML = '<div class="empty-state">联机暂时不可用，可以先玩人机对战。</div>';
+      }
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(connectWS, 2000);
     });
@@ -344,6 +351,10 @@
       }
 
       case 'room_state': {
+        if (currentRoom?.practice) {
+          sendWS({ type: 'leave_room' });
+          break;
+        }
         const prevRoom = currentRoom;
         currentRoom = data.room;
         if (!prevRoom || prevRoom.code !== currentRoom.code || prevRoom.round !== currentRoom.round ||
@@ -378,6 +389,7 @@
       }
 
       case 'left_room': {
+        if (currentRoom?.practice) break;
         currentRoom = null;
         touchPreview = null;
         sessionStorage.removeItem('gomoku_active_room');
@@ -389,12 +401,12 @@
       }
 
       case 'chat_message': {
-        appendChatMessage(data.message);
+        if (!currentRoom?.practice) appendChatMessage(data.message);
         break;
       }
 
       case 'error': {
-        showToast(data.message || '操作失败');
+        if (!currentRoom?.practice) showToast(data.message || '操作失败');
         break;
       }
     }
@@ -403,11 +415,14 @@
   function showLobbyView() {
     lobbyView.classList.remove('hidden');
     gameView.classList.add('hidden');
+    connBadge.hidden = false;
   }
 
   function showGameView() {
     lobbyView.classList.add('hidden');
     gameView.classList.remove('hidden');
+    gameView.classList.toggle('practice-mode', Boolean(currentRoom?.practice));
+    connBadge.hidden = Boolean(currentRoom?.practice);
     resizeCanvas();
   }
 
@@ -469,10 +484,23 @@
     showToast('昵称已更新');
   });
 
+  function selectedColor() {
+    return document.querySelector('input[name="prefColor"]:checked')?.value || 'black';
+  }
+
   createRoomBtn.addEventListener('click', () => {
     syncNickname();
-    const pref = document.querySelector('input[name="prefColor"]:checked')?.value || 'black';
-    sendWS({ type: 'create_room', preferredColor: pref });
+    sendWS({ type: 'create_room', preferredColor: selectedColor() });
+  });
+
+  practiceBtn.addEventListener('click', () => {
+    if (currentRoom) return;
+    pendingAutoJoinRoom = null;
+    getAudioCtx();
+    const preference = selectedColor();
+    const role = preference === 'random' ? (Math.random() < 0.5 ? 'black' : 'white') : preference;
+    startPracticeRound(role);
+    roomTitle.focus();
   });
 
   joinRoomBtn.addEventListener('click', () => {
@@ -520,6 +548,15 @@
   });
 
   leaveRoomBtn.addEventListener('click', () => {
+    if (currentRoom?.practice) {
+      clearTimeout(computerTimer);
+      currentRoom = null;
+      touchPreview = null;
+      hoverCell = null;
+      showLobbyView();
+      practiceBtn.focus();
+      return;
+    }
     if (currentRoom?.status === 'playing' && currentRoom.myRole !== 'spectator') {
       if (!confirm('对局正在进行中，离开房间将判负，确定离开吗？')) return;
     }
@@ -531,7 +568,8 @@
   });
 
   undoBtn.addEventListener('click', () => {
-    sendWS({ type: 'request_undo' });
+    if (currentRoom?.practice) undoPracticeMove();
+    else sendWS({ type: 'request_undo' });
   });
 
   acceptUndoBtn.addEventListener('click', () => {
@@ -544,13 +582,96 @@
 
   resignBtn.addEventListener('click', () => {
     if (confirm('确定要认输吗？')) {
-      sendWS({ type: 'resign' });
+      if (currentRoom?.practice && currentRoom.status === 'playing') {
+        finishPractice(3 - playerColor(), '你已认输，电脑获胜');
+        renderRoomState();
+      } else if (!currentRoom?.practice) {
+        sendWS({ type: 'resign' });
+      }
     }
   });
 
   rematchBtn.addEventListener('click', () => {
-    sendWS({ type: 'request_rematch' });
+    if (currentRoom?.practice) startPracticeRound(currentRoom.myRole, currentRoom);
+    else sendWS({ type: 'request_rematch' });
   });
+
+  function playerColor() {
+    return currentRoom.myRole === 'black' ? 1 : currentRoom.myRole === 'white' ? 2 : 0;
+  }
+
+  function startPracticeRound(role, previousRound) {
+    clearTimeout(computerTimer);
+    const name = nicknameInput.value.trim() || nickname;
+    touchPreview = null;
+    hoverCell = null;
+    keyboardCell = { row: 7, col: 7 };
+    currentRoom = {
+      practice: true,
+      myRole: role,
+      status: 'playing',
+      board: createEmptyBoard(),
+      history: [],
+      turn: 1,
+      round: (previousRound?.round || 0) + 1,
+      players: previousRound?.players || {
+        black: { nickname: role === 'black' ? name : '电脑', connected: true, score: 0 },
+        white: { nickname: role === 'white' ? name : '电脑', connected: true, score: 0 },
+      },
+    };
+    showGameView();
+    renderRoomState();
+    scheduleComputerMove();
+  }
+
+  function scheduleComputerMove() {
+    const room = currentRoom;
+    if (room.status !== 'playing' || room.turn === playerColor()) return;
+    computerTimer = setTimeout(() => {
+      if (currentRoom !== room || room.status !== 'playing' || room.turn === playerColor()) return;
+      const move = chooseComputerMove(room.board, room.turn);
+      if (move) playPracticeMove(move);
+    }, 320);
+  }
+
+  function finishPractice(winner, reason) {
+    clearTimeout(computerTimer);
+    currentRoom.status = 'finished';
+    currentRoom.winner = winner;
+    currentRoom.winReason = reason;
+    if (winner !== 'draw') currentRoom.players[winner === 1 ? 'black' : 'white'].score++;
+  }
+
+  function playPracticeMove({ row, col }) {
+    const room = currentRoom;
+    const color = room.turn;
+    room.board[row][col] = color;
+    room.history.push({ row, col, color });
+    room.winningLine = checkWin(room.board, row, col, color);
+    playStoneSound();
+    if (room.winningLine) {
+      finishPractice(color, color === playerColor() ? '你获胜了' : '电脑获胜');
+      if (color === playerColor()) playWinSound();
+    } else if (room.history.length === BOARD_SIZE * BOARD_SIZE) {
+      finishPractice('draw', '双方平局');
+    } else {
+      room.turn = 3 - color;
+    }
+    renderRoomState();
+    scheduleComputerMove();
+  }
+
+  function undoPracticeMove() {
+    const room = currentRoom;
+    const color = playerColor();
+    const lastPlayerMove = room.history.findLastIndex((move) => move.color === color);
+    if (room.status !== 'playing' || lastPlayerMove === -1) return;
+    clearTimeout(computerTimer);
+    for (const { row, col } of room.history.splice(lastPlayerMove)) room.board[row][col] = 0;
+    room.turn = color;
+    touchPreview = null;
+    renderRoomState();
+  }
 
   // Chat
   chatForm.addEventListener('submit', (e) => {
@@ -591,7 +712,10 @@
   function renderRoomState() {
     if (!currentRoom) return;
 
-    displayRoomCode.textContent = currentRoom.code;
+    const practice = currentRoom.practice;
+    roomTitleLabel.textContent = practice ? '人机对战' : '房间 ';
+    displayRoomCode.textContent = practice ? '' : currentRoom.code;
+    leaveRoomBtn.textContent = practice ? '返回大厅' : '离开';
     displayRound.textContent = `第 ${currentRoom.round} 局`;
 
     if (currentRoom.spectatorCount > 0) {
@@ -635,7 +759,7 @@
         statusMainText.textContent = `观战中 · ${turnLabel}思考中`;
         statusSubText.textContent = `已落子 ${currentRoom.history.length} 手`;
       } else {
-        statusMainText.textContent = `等待对方落子（${turnLabel}）`;
+        statusMainText.textContent = practice ? '电脑思考中…' : `等待对方落子（${turnLabel}）`;
         statusSubText.textContent = `已落子 ${currentRoom.history.length} 手`;
       }
     } else if (currentRoom.status === 'finished') {
@@ -657,16 +781,15 @@
     const canSwap = currentRoom.status === 'waiting' && isPlayer && (!black || !white);
     swapColorBtn.classList.toggle('hidden', !canSwap);
 
-    const myColorNum = currentRoom.myRole === 'black' ? 1 : currentRoom.myRole === 'white' ? 2 : 0;
-    const hasMyMove = currentRoom.history.some((m) => m.color === myColorNum);
+    const hasMyMove = currentRoom.history.some((m) => m.color === playerColor());
     undoBtn.disabled = !(isPlaying && isPlayer && hasMyMove && !pending);
     resignBtn.disabled = !(isPlaying && isPlayer);
 
     if (currentRoom.status === 'finished' && isPlayer && black && white) {
       rematchBtn.classList.remove('hidden');
-      const iRequested = currentRoom.rematchRequests.includes(currentRoom.myRole);
+      const iRequested = currentRoom.rematchRequests?.includes(currentRoom.myRole);
       const oppRole = currentRoom.myRole === 'black' ? 'white' : 'black';
-      const oppRequested = currentRoom.rematchRequests.includes(oppRole);
+      const oppRequested = currentRoom.rematchRequests?.includes(oppRole);
       if (iRequested) {
         rematchBtn.disabled = true;
         rematchBtn.textContent = '等待对方确认';
@@ -675,7 +798,7 @@
         rematchBtn.textContent = '接受再战邀请';
       } else {
         rematchBtn.disabled = false;
-        rematchBtn.textContent = '再来一局（互换先手）';
+        rematchBtn.textContent = practice ? '再来一局' : '再来一局（互换先手）';
       }
     } else {
       rematchBtn.classList.add('hidden');
@@ -937,15 +1060,15 @@
 
   function canPlaceStone(cell) {
     if (!cell || currentRoom?.status !== 'playing') return false;
-    const myColorNum = currentRoom.myRole === 'black' ? 1 : currentRoom.myRole === 'white' ? 2 : 0;
-    return currentRoom.turn === myColorNum && currentRoom.board[cell.row][cell.col] === 0;
+    return currentRoom.turn === playerColor() && currentRoom.board[cell.row][cell.col] === 0;
   }
 
   function placeStone(cell) {
     if (!canPlaceStone(cell)) return;
     touchPreview = null;
     getAudioCtx(); // Unlock audio on user gesture
-    sendWS({ type: 'move', row: cell.row, col: cell.col });
+    if (currentRoom.practice) playPracticeMove(cell);
+    else sendWS({ type: 'move', row: cell.row, col: cell.col });
   }
 
   boardCanvas.addEventListener('pointerdown', (e) => {

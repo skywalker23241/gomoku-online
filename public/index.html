@@ -32,14 +32,14 @@
             <div class="hero-stone hero-stone-white"></div>
           </div>
           <div class="hero-copy">
-            <h1>在线对弈</h1>
-            <p>15 × 15 棋盘 · 双人实时对战</p>
+            <h1>五子棋对弈</h1>
+            <p>15 × 15 棋盘 · 双人联机与人机对战</p>
           </div>
         </div>
 
         <div class="lobby-actions card">
           <div class="action-box">
-            <h2>创建房间</h2>
+            <h2>开始对弈</h2>
             <fieldset class="color-picker">
               <legend>选择执棋颜色</legend>
               <label class="radio-pill">
@@ -55,7 +55,10 @@
                 <span>随机</span>
               </label>
             </fieldset>
-            <button id="createRoomBtn" class="btn btn-primary btn-full">创建房间</button>
+            <div class="start-buttons">
+              <button id="createRoomBtn" class="btn btn-primary">创建房间</button>
+              <button id="practiceBtn" class="btn btn-secondary">人机对战</button>
+            </div>
           </div>
           <div class="action-box">
             <h2>加入房间</h2>
@@ -92,7 +95,7 @@
     <main id="gameView" class="game-container hidden">
       <header class="room-bar">
         <div class="room-bar-left">
-          <h1>房间 <strong id="displayRoomCode">----</strong></h1>
+          <h1 id="roomTitle" tabindex="-1"><span id="roomTitleLabel">房间</span><strong id="displayRoomCode">----</strong></h1>
           <span class="room-pill" id="displayRound">第 1 局</span>
           <span class="room-pill hidden" id="displaySpecs">0 人观战</span>
         </div>
@@ -188,7 +191,7 @@
           </select>
         </label>
         <label class="setting-row">
-          <span>默认执棋颜色<small>创建房间时预选的颜色</small></span>
+          <span>默认执棋颜色<small>开局时预选的颜色</small></span>
           <select name="preferredColor">
             <option value="black">黑棋</option>
             <option value="white">白棋</option>
@@ -222,7 +225,7 @@
         <li>黑棋先手，双方轮流在空白交叉点落子。</li>
         <li>横、竖或斜向连成五颗及以上即获胜。棋盘下满且无人获胜则为平局。</li>
         <li>创建房间后，分享房间号或邀请链接。加入时可以粘贴链接，房间坐满后仍可观战。</li>
-        <li>用方向键选点，按回车或空格落子。悔棋需要对方同意。</li>
+        <li>用方向键选点，按回车或空格落子。联机悔棋需要对方同意，人机悔棋会撤回至你上一次落子前。</li>
       </ul>
     </details>
     <footer class="settings-footer">
@@ -231,6 +234,7 @@
     </footer>
   </dialog>
   <div id="toastContainer" class="toast-container" role="status"></div>
+  <script src="/gomoku.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
