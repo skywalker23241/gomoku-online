@@ -230,6 +230,17 @@ input[type="text"] {
   box-shadow: inset 0 1px 2px #fff, 0 12px 34px #0002;
 }
 #boardCanvas { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 17px; cursor: crosshair; touch-action: manipulation; }
+#boardCanvas:focus {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 1px #ffffffbf, 0 0 9px 2px #ffffffb3;
+}
+#boardCanvas:focus-visible {
+  box-shadow: 0 0 0 2px #fff, 0 0 10px 4px #ffffffc7, 0 0 5px 3px #7474748c;
+}
+@media (forced-colors: active) {
+  #boardCanvas:focus-visible { outline-color: Highlight; }
+}
 .chat-panel { grid-area: chat; display: flex; flex-direction: column; gap: 9px; min-width: 0; height: clamp(240px, 36vw, 400px); padding: 14px; border-radius: 22px; }
 .chat-messages { min-height: 0; flex: 1; overflow: auto; overflow-wrap: anywhere; }
 .chat-msg { margin-bottom: 8px; font-size: .85rem; }
