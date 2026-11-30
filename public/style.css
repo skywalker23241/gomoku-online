@@ -77,6 +77,7 @@ button:disabled { opacity: .46; cursor: not-allowed; }
 .btn-ghost { background: transparent; color: var(--muted); }
 .btn-secondary:hover:not(:disabled), .btn-ghost:hover, .icon-btn:hover, .phrase-btn:hover { background: #e4e4e4; }
 .icon-btn { min-width: 78px; padding-inline: 8px; font-size: .78rem; }
+#openWorkViewBtn { -webkit-tap-highlight-color: transparent; }
 .btn-full { width: 100%; }
 input[type="text"] {
   width: 100%;
@@ -411,6 +412,42 @@ input[type="text"]:focus {
 .game-rules ul { margin: 0 0 12px; padding-inline-start: 22px; color: var(--muted); font-size: .84rem; }
 .settings-footer { margin-top: 6px; }
 
+.work-view {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: clamp(16px, 4vw, 52px);
+  border: 0;
+  background: #f4f6f5;
+  color: #202a27;
+  color-scheme: light;
+  font: inherit;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.work-header, .work-sheet { max-width: 1160px; margin-inline: auto; }
+.work-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
+.work-header h1 { font-size: clamp(1.35rem, 3vw, 1.9rem); }
+.work-header p { margin-top: 2px; color: #53615b; font-size: .86rem; }
+.work-back { min-height: 44px; padding: 6px 16px; border: 1px solid #cdd6d1; border-radius: 6px; background: #fff; color: #202a27; white-space: nowrap; }
+.work-back:hover { background: #e9efeb; }
+.work-sheet { overflow-x: auto; border: 1px solid #d7dfda; border-top: 3px solid #316457; background: #fff; }
+.work-sheet table { width: 100%; min-width: 610px; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
+.work-sheet :is(th, td) { padding: 11px 14px; border-right: 1px solid #dfe5e1; border-bottom: 1px solid #dfe5e1; text-align: left; }
+.work-sheet :is(th, td):last-child { border-right: 0; }
+.work-sheet tr:last-child > * { border-bottom: 0; }
+.work-sheet thead { background: #e9efeb; }
+.work-sheet tbody { border-top: 1px solid #d7dfda; }
+.work-sheet tbody th { width: 27%; font-weight: 550; }
+.work-sheet tbody tr:nth-child(even) { background: #fafcfb; }
+.work-sheet :is(th, td):nth-child(-n+4) { white-space: nowrap; }
+.work-done { color: #28594b; }
+.work-view :is(button, [tabindex]):focus-visible { outline-color: #316457; }
+
 :root[data-theme="dark"] {
   color-scheme: dark;
   --ink: #f3f3f3;
@@ -460,6 +497,7 @@ input[type="text"]:focus {
 @media (max-width: 380px) {
   #app { padding-inline: 10px; }
   .topbar, .topbar-right { gap: 6px; }
+  .topbar-right .icon-btn { min-width: 0; padding-inline: 8px; }
   .room-bar .btn { padding-inline: 9px; font-size: .8rem; }
   .settings-dialog { padding-inline: 14px; }
 }

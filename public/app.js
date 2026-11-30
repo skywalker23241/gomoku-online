@@ -53,6 +53,10 @@
   const connText = document.getElementById('connText');
   const settingsDialog = document.getElementById('settingsDialog');
   const settingsForm = document.getElementById('settingsForm');
+  const workView = document.getElementById('workView');
+  const favicon = document.querySelector('link[rel="icon"]');
+  const gameTitle = document.title;
+  const gameIcon = favicon.href;
 
   const lobbyView = document.getElementById('lobbyView');
   const gameView = document.getElementById('gameView');
@@ -98,6 +102,7 @@
   const undoBtn = document.getElementById('undoBtn');
   const resignBtn = document.getElementById('resignBtn');
   const rematchBtn = document.getElementById('rematchBtn');
+  const gameControls = rematchBtn.parentElement;
 
   const boardCanvas = document.getElementById('boardCanvas');
   const moveRipple = document.getElementById('moveRipple');
@@ -118,10 +123,13 @@
 
   // Audio Synthesizer (Web Audio API)
   let audioCtx = null;
+  let audioOutput = null;
   function getAudioCtx() {
     if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
       const AC = window.AudioContext || window.webkitAudioContext;
       audioCtx = new AC();
+      audioOutput = audioCtx.createGain();
+      audioOutput.connect(audioCtx.destination);
     }
     if (audioCtx && audioCtx.state === 'suspended') {
       audioCtx.resume().catch(() => {});
@@ -130,7 +138,7 @@
   }
 
   function playStoneSound() {
-    if (!settings.sound) return;
+    if (!settings.sound || workView.open) return;
     const ac = getAudioCtx();
     if (!ac) return;
     const now = ac.currentTime;
@@ -146,13 +154,13 @@
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
 
     osc.connect(gain);
-    gain.connect(ac.destination);
+    gain.connect(audioOutput);
     osc.start(now);
     osc.stop(now + 0.075);
   }
 
   function playWinSound() {
-    if (!settings.sound) return;
+    if (!settings.sound || workView.open) return;
     const ac = getAudioCtx();
     if (!ac) return;
     const notes = [523.25, 659.25, 783.99, 1046.5];
@@ -165,11 +173,47 @@
       gain.gain.setValueAtTime(0.18, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
       osc.connect(gain);
-      gain.connect(ac.destination);
+      gain.connect(audioOutput);
       osc.start(t);
       osc.stop(t + 0.36);
     });
   }
+
+  let lastRightPress = -Infinity;
+
+  function toggleWorkView() {
+    lastRightPress = -Infinity;
+    if (workView.open) {
+      workView.close();
+      return;
+    }
+    workView.showModal();
+    document.title = document.getElementById('workViewTitle').textContent;
+    favicon.href = workView.dataset.icon;
+    if (audioOutput) audioOutput.gain.value = 0;
+  }
+
+  document.getElementById('openWorkViewBtn').addEventListener('click', toggleWorkView);
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'F8' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    if (!event.repeat) toggleWorkView();
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse' || event.button !== 2) return;
+    if (event.timeStamp - lastRightPress <= 500) toggleWorkView();
+    else lastRightPress = event.timeStamp;
+  });
+  document.addEventListener('contextmenu', (event) => {
+    if (event.button === 2 && (!event.pointerType || event.pointerType === 'mouse')) event.preventDefault();
+  });
+  workView.addEventListener('close', () => {
+    if (workView.open) return;
+    lastRightPress = -Infinity;
+    document.title = gameTitle;
+    favicon.href = gameIcon;
+    if (audioOutput) audioOutput.gain.value = 1;
+  });
 
   function applyTheme() {
     const dark = settings.theme === 'dark' || (settings.theme === 'system' && systemTheme.matches);
@@ -623,6 +667,7 @@
   function hideResult() {
     gameResult.classList.add('hidden');
     boardCanvas.inert = false;
+    if (rematchBtn.parentElement !== gameControls) gameControls.append(rematchBtn);
   }
 
   viewBoardBtn.addEventListener('click', () => {
@@ -650,9 +695,13 @@
         : lost ? '惜败' : '胜利';
 
     const boardHadFocus = document.activeElement === boardCanvas;
+    viewBoardBtn.before(rematchBtn);
     gameResult.classList.remove('hidden');
     boardCanvas.inert = true;
-    if (boardHadFocus) viewBoardBtn.focus({ preventScroll: true });
+    if (boardHadFocus) {
+      const firstAction = rematchBtn.matches(':enabled:not(.hidden)') ? rematchBtn : viewBoardBtn;
+      firstAction.focus({ preventScroll: true });
+    }
   }
 
   function startPracticeRound(role, previousRound) {

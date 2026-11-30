@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#ededed" />
   <title>五子棋 · 在线对弈</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='12' cy='16' r='9' fill='%23181818'/%3E%3Ccircle cx='21' cy='16' r='9' fill='%23f4f4f2' stroke='%23999'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -19,6 +20,7 @@
           <span class="dot" aria-hidden="true"></span>
           <span id="connText">连接中…</span>
         </div>
+        <button class="icon-btn" id="openWorkViewBtn" type="button" aria-haspopup="dialog" aria-keyshortcuts="F8" title="按 F8 或双击鼠标右键切换">老板键</button>
         <button class="icon-btn" id="openSettingsBtn" type="button" aria-haspopup="dialog">设置</button>
       </div>
     </header>
@@ -242,6 +244,34 @@
       <small>设置自动保存在此浏览器</small>
       <button id="resetSettingsBtn" class="btn btn-ghost" type="button">恢复默认</button>
     </footer>
+  </dialog>
+  <dialog id="workView" class="work-view" aria-labelledby="workViewTitle" data-icon="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMElEQVR4nGNgGDTAMCX8PymYIs0YhlDVgK+/vsMxOh8mNuqCQe8FQ3qlRrLzDNUBAFGhcfTPDTNyAAAAAElFTkSuQmCC">
+    <header class="work-header">
+      <div>
+        <h1 id="workViewTitle">项目进度表</h1>
+        <p>运营组 · 交付跟进</p>
+      </div>
+      <form method="dialog">
+        <button class="work-back" aria-keyshortcuts="F8" title="按 F8 或双击鼠标右键返回">返回</button>
+      </form>
+    </header>
+    <div class="work-sheet" role="region" aria-label="项目进度明细" tabindex="0">
+      <table>
+        <thead>
+          <tr><th scope="col">事项</th><th scope="col">状态</th><th scope="col">负责人</th><th scope="col">截止日期</th><th scope="col">备注</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">活动排期确认</th><td class="work-done">已完成</td><td>周楠</td><td>12/01</td><td>已同步各渠道</td></tr>
+          <tr><th scope="row">周报数据汇总</th><td class="work-done">已完成</td><td>陈嘉</td><td>12/02</td><td>补齐上周转化数据</td></tr>
+          <tr><th scope="row">供应商报价对比</th><td>进行中</td><td>林晓</td><td>12/03</td><td>等候第二轮报价</td></tr>
+          <tr><th scope="row">物料清单更新</th><td>进行中</td><td>周楠</td><td>12/04</td><td>核对库存和交期</td></tr>
+          <tr><th scope="row">客服反馈整理</th><td>待复核</td><td>苏宁</td><td>12/04</td><td>按问题类型归档</td></tr>
+          <tr><th scope="row">月度费用核对</th><td>进行中</td><td>林晓</td><td>12/07</td><td>对照合同补充明细</td></tr>
+          <tr><th scope="row">测试记录归档</th><td>待处理</td><td>陈嘉</td><td>12/08</td><td>合并验收材料</td></tr>
+          <tr><th scope="row">下阶段需求确认</th><td>待处理</td><td>苏宁</td><td>12/09</td><td>确认交付范围</td></tr>
+        </tbody>
+      </table>
+    </div>
   </dialog>
   <div id="toastContainer" class="toast-container" role="status"></div>
   <script src="/gomoku.js" defer></script>
