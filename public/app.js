@@ -9,13 +9,34 @@
   }
 
   let nickname = localStorage.getItem('gomoku_nickname') || `棋友${Math.floor(100 + Math.random() * 900)}`;
-  let soundEnabled = localStorage.getItem('gomoku_sound') !== 'off';
+  const defaultSettings = {
+    theme: 'system',
+    preferredColor: 'black',
+    sound: true,
+    coordinates: true,
+    lastMove: true,
+    confirmTouch: false,
+  };
+  const settings = { ...defaultSettings, sound: localStorage.getItem('gomoku_sound') !== 'off' };
+  try {
+    const saved = JSON.parse(localStorage.getItem('gomoku_settings')) || {};
+    for (const [name, initial] of Object.entries(defaultSettings)) {
+      if (typeof initial === 'boolean' && typeof saved[name] === 'boolean') settings[name] = saved[name];
+    }
+    if (['system', 'light', 'dark'].includes(saved.theme)) settings.theme = saved.theme;
+    if (['black', 'white', 'random'].includes(saved.preferredColor)) settings.preferredColor = saved.preferredColor;
+  } catch {
+    // Keep defaults if the stored preferences cannot be read.
+  }
+  const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 
   // App state
   let ws = null;
   let reconnectTimer = null;
   let currentRoom = null;
   let hoverCell = null; // { row, col }
+  let touchPreview = null;
+  let boardPointerType = '';
   let keyboardCell = { row: 7, col: 7 };
   let showKeyboardCell = false;
   let lanIps = [];
@@ -26,7 +47,8 @@
   // DOM Elements
   const connBadge = document.getElementById('connBadge');
   const connText = document.getElementById('connText');
-  const soundToggleBtn = document.getElementById('soundToggleBtn');
+  const settingsDialog = document.getElementById('settingsDialog');
+  const settingsForm = document.getElementById('settingsForm');
 
   const lobbyView = document.getElementById('lobbyView');
   const gameView = document.getElementById('gameView');
@@ -80,7 +102,6 @@
 
   // Init UI
   nicknameInput.value = nickname;
-  updateSoundButton();
 
   // Audio Synthesizer (Web Audio API)
   let audioCtx = null;
@@ -96,7 +117,7 @@
   }
 
   function playStoneSound() {
-    if (!soundEnabled) return;
+    if (!settings.sound) return;
     const ac = getAudioCtx();
     if (!ac) return;
     const now = ac.currentTime;
@@ -118,7 +139,7 @@
   }
 
   function playWinSound() {
-    if (!soundEnabled) return;
+    if (!settings.sound) return;
     const ac = getAudioCtx();
     if (!ac) return;
     const notes = [523.25, 659.25, 783.99, 1046.5];
@@ -137,18 +158,49 @@
     });
   }
 
-  function updateSoundButton() {
-    soundToggleBtn.textContent = soundEnabled ? '音效开启' : '音效关闭';
-    soundToggleBtn.setAttribute('aria-label', '音效');
-    soundToggleBtn.setAttribute('aria-pressed', String(soundEnabled));
+  function applyTheme() {
+    const dark = settings.theme === 'dark' || (settings.theme === 'system' && systemTheme.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]').content = dark ? '#171717' : '#ededed';
+    drawBoard();
   }
 
-  soundToggleBtn.addEventListener('click', () => {
-    soundEnabled = !soundEnabled;
-    localStorage.setItem('gomoku_sound', soundEnabled ? 'on' : 'off');
-    updateSoundButton();
-    showToast(soundEnabled ? '已开启落子音效' : '已静音');
+  function selectDefaultColor() {
+    const radios = document.querySelectorAll('input[name="prefColor"]');
+    for (const radio of radios) radio.checked = radio.value === settings.preferredColor;
+  }
+
+  function syncSettingsForm() {
+    for (const [name, value] of Object.entries(settings)) {
+      const field = settingsForm.elements.namedItem(name);
+      if (typeof value === 'boolean') field.checked = value;
+      else field.value = value;
+    }
+  }
+
+  function saveSettings() {
+    localStorage.setItem('gomoku_settings', JSON.stringify(settings));
+    touchPreview = null;
+    applyTheme();
+    if (currentRoom) renderRoomState();
+  }
+
+  document.getElementById('openSettingsBtn').addEventListener('click', () => settingsDialog.showModal());
+  settingsForm.addEventListener('submit', (event) => event.preventDefault());
+  settingsForm.addEventListener('change', ({ target }) => {
+    if (!Object.hasOwn(defaultSettings, target.name)) return;
+    settings[target.name] = target.type === 'checkbox' ? target.checked : target.value;
+    if (target.name === 'preferredColor') selectDefaultColor();
+    if (target.name === 'sound' && settings.sound) playStoneSound();
+    saveSettings();
   });
+  document.getElementById('resetSettingsBtn').addEventListener('click', () => {
+    Object.assign(settings, defaultSettings);
+    syncSettingsForm();
+    selectDefaultColor();
+    saveSettings();
+  });
+  systemTheme.addEventListener('change', applyTheme);
 
   // Toast helper
   function showToast(msg) {
@@ -294,6 +346,11 @@
       case 'room_state': {
         const prevRoom = currentRoom;
         currentRoom = data.room;
+        if (!prevRoom || prevRoom.code !== currentRoom.code || prevRoom.round !== currentRoom.round ||
+            prevRoom.turn !== currentRoom.turn || prevRoom.status !== currentRoom.status ||
+            prevRoom.myRole !== currentRoom.myRole || prevRoom.history.length !== currentRoom.history.length) {
+          touchPreview = null;
+        }
         sessionStorage.setItem('gomoku_active_room', currentRoom.code);
 
         // Update URL quietly so refresh keeps room
@@ -322,6 +379,7 @@
 
       case 'left_room': {
         currentRoom = null;
+        touchPreview = null;
         sessionStorage.removeItem('gomoku_active_room');
         const url = new URL(location.href);
         url.searchParams.delete('room');
@@ -418,9 +476,26 @@
   });
 
   joinRoomBtn.addEventListener('click', () => {
-    const code = roomCodeInput.value.trim();
-    if (!code) {
-      showToast('请输入房间号');
+    const input = roomCodeInput.value.trim();
+    if (!input) {
+      showToast('请输入房间号或粘贴邀请链接');
+      return;
+    }
+    let code = input;
+    if (/^https?:\/\//i.test(input)) {
+      try {
+        const invite = new URL(input);
+        if (invite.origin !== location.origin && invite.searchParams.has('room')) {
+          showToast('这是其他站点的邀请，请在浏览器中直接打开原链接');
+          return;
+        }
+        code = invite.searchParams.get('room');
+      } catch {
+        code = null;
+      }
+    }
+    if (!code || !/^\d{4,8}$/.test(code)) {
+      showToast('请输入有效的房间号或邀请链接');
       return;
     }
     syncNickname();
@@ -428,7 +503,7 @@
   });
 
   roomCodeInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') joinRoomBtn.click();
+    if (e.key === 'Enter' && !e.isComposing) joinRoomBtn.click();
   });
 
   refreshRoomsBtn.addEventListener('click', () => {
@@ -555,7 +630,7 @@
       const turnLabel = currentRoom.turn === 1 ? '黑棋' : '白棋';
       if (currentRoom.myRole === turnColor) {
         statusMainText.textContent = `轮到你落子（${turnLabel}）`;
-        statusSubText.textContent = `第 ${currentRoom.history.length + 1} 手 · 点击棋盘交叉点落子`;
+        showTurnHint();
       } else if (currentRoom.myRole === 'spectator') {
         statusMainText.textContent = `观战中 · ${turnLabel}思考中`;
         statusSubText.textContent = `已落子 ${currentRoom.history.length} 手`;
@@ -611,6 +686,20 @@
 
   // Board Geometry & Drawing
   let boardMetrics = { size: 600, pad: 34, cell: 38 };
+  const boardLetters = 'ABCDEFGHIJKLMNO';
+
+  function formatCell({ row, col }) {
+    return `${boardLetters[col]}${BOARD_SIZE - row}`;
+  }
+
+  function showTurnHint() {
+    const hint = touchPreview
+      ? `已选 ${formatCell(touchPreview)}，再点一次确认`
+      : settings.confirmTouch && matchMedia('(any-pointer: coarse)').matches
+        ? '轻点选位，再点一次确认'
+        : '点击棋盘交叉点落子';
+    statusSubText.textContent = `第 ${currentRoom.history.length + 1} 手 · ${hint}`;
+  }
 
   function resizeCanvas() {
     const wrapper = boardCanvas.parentElement;
@@ -639,28 +728,29 @@
     const { size, pad, cell } = boardMetrics;
     if (!size) return;
 
+    const dark = document.documentElement.dataset.theme === 'dark';
     const bgGrad = ctx.createLinearGradient(0, 0, size, size);
-    bgGrad.addColorStop(0, '#fafafa');
-    bgGrad.addColorStop(0.55, '#e6e6e6');
-    bgGrad.addColorStop(1, '#cbcbcb');
+    bgGrad.addColorStop(0, dark ? '#575757' : '#fafafa');
+    bgGrad.addColorStop(0.55, dark ? '#454545' : '#e6e6e6');
+    bgGrad.addColorStop(1, dark ? '#353535' : '#cbcbcb');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, size, size);
 
     // Coordinates
-    ctx.fillStyle = '#505050';
-    ctx.font = `${Math.max(9, Math.round(cell * 0.28))}px sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    const letters = 'ABCDEFGHIJKLMNO';
-    for (let i = 0; i < BOARD_SIZE; i++) {
-      const pos = pad + i * cell;
-      ctx.fillText(letters[i], pos, pad * 0.44);
-      ctx.fillText(String(BOARD_SIZE - i), pad * 0.44, pos);
+    if (settings.coordinates) {
+      ctx.fillStyle = dark ? '#eee' : '#505050';
+      ctx.font = `${Math.max(9, Math.round(cell * 0.28))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < BOARD_SIZE; i++) {
+        const pos = pad + i * cell;
+        ctx.fillText(boardLetters[i], pos, pad * 0.44);
+        ctx.fillText(String(BOARD_SIZE - i), pad * 0.44, pos);
+      }
     }
 
     // Grid lines
-    ctx.strokeStyle = '#747474';
+    ctx.strokeStyle = dark ? '#a4a4a4' : '#747474';
     ctx.lineWidth = 0.85;
     for (let i = 0; i < BOARD_SIZE; i++) {
       const p = pad + i * cell;
@@ -688,7 +778,7 @@
       [11, 3],
       [11, 11],
     ];
-    ctx.fillStyle = '#333';
+    ctx.fillStyle = dark ? '#eee' : '#333';
     for (const [r, c] of stars) {
       ctx.beginPath();
       ctx.arc(pad + c * cell, pad + r * cell, Math.max(2, cell * 0.085), 0, Math.PI * 2);
@@ -710,23 +800,15 @@
       }
     }
 
-    // Hover preview stone
-    const myColorNum = currentRoom.myRole === 'black' ? 1 : currentRoom.myRole === 'white' ? 2 : 0;
-    const canPlace =
-      currentRoom.status === 'playing' &&
-      myColorNum !== 0 &&
-      currentRoom.turn === myColorNum &&
-      hoverCell &&
-      board[hoverCell.row][hoverCell.col] === 0;
-
-    if (canPlace) {
-      const hx = pad + hoverCell.col * cell;
-      const hy = pad + hoverCell.row * cell;
-      drawStone(hx, hy, stoneRadius, myColorNum, 0.42);
+    const preview = touchPreview || hoverCell;
+    if (canPlaceStone(preview)) {
+      const hx = pad + preview.col * cell;
+      const hy = pad + preview.row * cell;
+      drawStone(hx, hy, stoneRadius, currentRoom.turn, touchPreview ? 0.65 : 0.42);
     }
 
     // Last move marker
-    if (currentRoom.history.length > 0) {
+    if (settings.lastMove && currentRoom.history.length > 0) {
       const last = currentRoom.history[currentRoom.history.length - 1];
       const lx = pad + last.col * cell;
       const ly = pad + last.row * cell;
@@ -834,7 +916,8 @@
     return { row, col };
   }
 
-  boardCanvas.addEventListener('mousemove', (e) => {
+  boardCanvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
     const cell = getCellFromEvent(e);
     const changed =
       (cell?.row ?? -1) !== (hoverCell?.row ?? -1) ||
@@ -852,19 +935,43 @@
     }
   });
 
-  function placeStone(cell) {
-    if (!currentRoom || currentRoom.status !== 'playing') return;
+  function canPlaceStone(cell) {
+    if (!cell || currentRoom?.status !== 'playing') return false;
     const myColorNum = currentRoom.myRole === 'black' ? 1 : currentRoom.myRole === 'white' ? 2 : 0;
-    if (!myColorNum || currentRoom.turn !== myColorNum) return;
+    return currentRoom.turn === myColorNum && currentRoom.board[cell.row][cell.col] === 0;
+  }
 
-    if (!cell) return;
-    if (currentRoom.board[cell.row][cell.col] !== 0) return;
-
+  function placeStone(cell) {
+    if (!canPlaceStone(cell)) return;
+    touchPreview = null;
     getAudioCtx(); // Unlock audio on user gesture
     sendWS({ type: 'move', row: cell.row, col: cell.col });
   }
 
-  boardCanvas.addEventListener('click', (e) => placeStone(getCellFromEvent(e)));
+  boardCanvas.addEventListener('pointerdown', (e) => {
+    boardPointerType = e.pointerType;
+  });
+  boardCanvas.addEventListener('pointercancel', () => {
+    boardPointerType = '';
+  });
+  boardCanvas.addEventListener('click', (e) => {
+    const pointerType = e.pointerType || boardPointerType;
+    boardPointerType = '';
+    const cell = getCellFromEvent(e);
+    if (pointerType !== 'touch' || !settings.confirmTouch) {
+      placeStone(cell);
+      return;
+    }
+    if (canPlaceStone(cell) && touchPreview?.row === cell.row && touchPreview.col === cell.col) {
+      placeStone(cell);
+      return;
+    }
+    const hadPreview = Boolean(touchPreview);
+    touchPreview = canPlaceStone(cell) ? cell : null;
+    hoverCell = null;
+    if (hadPreview || touchPreview) showTurnHint();
+    drawBoard();
+  });
   boardCanvas.addEventListener('blur', () => {
     showKeyboardCell = false;
     drawBoard();
@@ -882,7 +989,7 @@
     }
     showKeyboardCell = true;
     hoverCell = null;
-    const coordinate = `${'ABCDEFGHIJKLMNO'[keyboardCell.col]}${BOARD_SIZE - keyboardCell.row}`;
+    const coordinate = formatCell(keyboardCell);
     const stone = currentRoom?.board[keyboardCell.row][keyboardCell.col];
     const occupancy = stone === 1 ? '黑棋' : stone === 2 ? '白棋' : '空位';
     boardPosition.textContent = `${coordinate}，${occupancy}`;
@@ -898,6 +1005,8 @@
       .replace(/'/g, '&#39;');
   }
 
-  // Start WebSocket
+  syncSettingsForm();
+  selectDefaultColor();
+  applyTheme();
   connectWS();
 })();

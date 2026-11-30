@@ -19,7 +19,7 @@
           <span class="dot" aria-hidden="true"></span>
           <span id="connText">连接中…</span>
         </div>
-        <button class="icon-btn" id="soundToggleBtn" type="button">音效</button>
+        <button class="icon-btn" id="openSettingsBtn" type="button" aria-haspopup="dialog">设置</button>
       </div>
     </header>
 
@@ -60,7 +60,7 @@
           <div class="action-box">
             <h2>加入房间</h2>
             <div class="input-row">
-              <input type="text" id="roomCodeInput" maxlength="8" placeholder="输入房间号" aria-label="房间号" inputmode="numeric" autocomplete="off" />
+              <input type="text" id="roomCodeInput" maxlength="2048" placeholder="房间号或邀请链接" aria-label="房间号或邀请链接" autocomplete="off" autocapitalize="off" spellcheck="false" />
               <button id="joinRoomBtn" class="btn btn-secondary">加入</button>
             </div>
           </div>
@@ -169,6 +169,67 @@
       </div>
     </main>
   </div>
+  <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
+    <div class="settings-header">
+      <h2 id="settingsTitle">游戏设置</h2>
+      <form method="dialog">
+        <button class="btn btn-secondary">关闭</button>
+      </form>
+    </div>
+    <form id="settingsForm">
+      <fieldset>
+        <legend>对弈偏好</legend>
+        <label class="setting-row">
+          <span>主题</span>
+          <select name="theme">
+            <option value="system">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select>
+        </label>
+        <label class="setting-row">
+          <span>默认执棋颜色<small>创建房间时预选的颜色</small></span>
+          <select name="preferredColor">
+            <option value="black">黑棋</option>
+            <option value="white">白棋</option>
+            <option value="random">随机</option>
+          </select>
+        </label>
+        <label class="setting-row">
+          <span>游戏音效</span>
+          <input type="checkbox" name="sound" role="switch" />
+        </label>
+      </fieldset>
+      <fieldset>
+        <legend>棋盘</legend>
+        <label class="setting-row">
+          <span>显示棋盘坐标</span>
+          <input type="checkbox" name="coordinates" role="switch" />
+        </label>
+        <label class="setting-row">
+          <span>标记最新一手</span>
+          <input type="checkbox" name="lastMove" role="switch" />
+        </label>
+        <label class="setting-row">
+          <span>触屏落子确认<small>先轻点预览，再点同一位置落子</small></span>
+          <input type="checkbox" name="confirmTouch" role="switch" />
+        </label>
+      </fieldset>
+    </form>
+    <details class="game-rules">
+      <summary>玩法与操作</summary>
+      <ul>
+        <li>黑棋先手，双方轮流在空白交叉点落子。</li>
+        <li>横、竖或斜向连成五颗及以上即获胜。棋盘下满且无人获胜则为平局。</li>
+        <li>创建房间后，分享房间号或邀请链接。加入时可以粘贴链接，房间坐满后仍可观战。</li>
+        <li>用方向键选点，按回车或空格落子。悔棋需要对方同意。</li>
+      </ul>
+    </details>
+    <footer class="settings-footer">
+      <small>设置自动保存在此浏览器</small>
+      <button id="resetSettingsBtn" class="btn btn-ghost" type="button">恢复默认</button>
+    </footer>
+  </dialog>
   <div id="toastContainer" class="toast-container" role="status"></div>
   <script src="/app.js" defer></script>
 </body>
