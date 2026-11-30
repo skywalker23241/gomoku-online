@@ -1,9 +1,11 @@
 const gomoku = (() => {
-  const BOARD_SIZE = 15;
+  const boardSizes = [15, 19];
+  const defaultBoardSize = boardSizes[0];
   const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
 
-  function createEmptyBoard() {
-    return Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(0));
+  function createEmptyBoard(requestedSize = defaultBoardSize) {
+    const size = boardSizes.includes(requestedSize) ? requestedSize : defaultBoardSize;
+    return Array.from({ length: size }, () => Array(size).fill(0));
   }
 
   function trace(board, row, col, color, dr, dc) {
@@ -49,16 +51,17 @@ const gomoku = (() => {
   }
 
   function chooseComputerMove(board, color) {
-    const center = (BOARD_SIZE - 1) / 2;
+    const size = board.length;
+    const center = (size - 1) / 2;
     let best = null;
     let bestScore = -Infinity;
-    for (let row = 0; row < BOARD_SIZE; row++) {
-      for (let col = 0; col < BOARD_SIZE; col++) {
+    for (let row = 0; row < size; row++) {
+      for (let col = 0; col < size; col++) {
         if (board[row][col] !== 0) continue;
         const attack = scoreMove(board, row, col, color);
         if (attack === Infinity) return { row, col };
         const defense = scoreMove(board, row, col, 3 - color);
-        const centerBonus = (BOARD_SIZE - Math.abs(row - center) - Math.abs(col - center)) / BOARD_SIZE;
+        const centerBonus = (size - Math.abs(row - center) - Math.abs(col - center)) / size;
         const score = (defense === Infinity ? 100000 : attack + defense * 1.15) + centerBonus;
         if (score > bestScore) {
           bestScore = score;
@@ -69,7 +72,7 @@ const gomoku = (() => {
     return best;
   }
 
-  return { BOARD_SIZE, createEmptyBoard, checkWin, chooseComputerMove };
+  return { defaultBoardSize, createEmptyBoard, checkWin, chooseComputerMove };
 })();
 
 if (typeof module !== 'undefined') module.exports = gomoku;

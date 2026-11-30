@@ -33,7 +33,7 @@
           </div>
           <div class="hero-copy">
             <h1>五子棋对弈</h1>
-            <p>15 × 15 棋盘 · 双人联机与人机对战</p>
+            <p>双人联机与人机对战</p>
           </div>
         </div>
 
@@ -55,6 +55,13 @@
                 <span>随机</span>
               </label>
             </fieldset>
+            <label class="board-size-picker" for="boardSizeSelect">
+              棋盘尺寸
+              <select id="boardSizeSelect">
+                <option value="15">15 × 15</option>
+                <option value="19">19 × 19</option>
+              </select>
+            </label>
             <div class="start-buttons">
               <button id="createRoomBtn" class="btn btn-primary">创建房间</button>
               <button id="practiceBtn" class="btn btn-secondary">人机对战</button>
@@ -97,6 +104,7 @@
         <div class="room-bar-left">
           <h1 id="roomTitle" tabindex="-1"><span id="roomTitleLabel">房间</span><strong id="displayRoomCode">----</strong></h1>
           <span class="room-pill" id="displayRound">第 1 局</span>
+          <span class="room-pill" id="displayBoardSize">15 × 15</span>
           <span class="room-pill hidden" id="displaySpecs">0 人观战</span>
         </div>
         <div class="room-bar-right">
@@ -134,7 +142,7 @@
 
         <section class="board-section" aria-label="棋盘">
           <div class="board-wrapper">
-            <canvas id="boardCanvas" width="640" height="640" tabindex="0" aria-label="15 × 15 五子棋棋盘，使用方向键选择位置，按回车或空格落子"></canvas>
+            <canvas id="boardCanvas" width="640" height="640" tabindex="0" aria-label="五子棋棋盘，使用方向键选择位置，按回车或空格落子"></canvas>
           </div>
           <div id="boardPosition" class="sr-only" role="status"></div>
         </section>
