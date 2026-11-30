@@ -105,9 +105,11 @@ const server = http.createServer((req, res) => {
     }
 
     const ext = path.extname(fullPath).toLowerCase();
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-    });
+    };
+    if (['.html', '.js', '.css'].includes(ext)) headers['Cache-Control'] = 'no-store';
+    res.writeHead(200, headers);
     res.end(content);
   });
 });
