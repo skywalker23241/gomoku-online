@@ -229,6 +229,7 @@ input[type="text"]:focus {
 .board-section { grid-area: board; }
 .board-hint { margin: 9px 4px 0; color: var(--muted); font-size: .78rem; text-align: center; }
 .board-wrapper {
+  position: relative;
   width: 100%;
   max-width: 720px;
   padding: clamp(6px, 1.2vw, 12px);
@@ -238,6 +239,81 @@ input[type="text"]:focus {
   box-shadow: inset 0 1px 2px #fff, 0 12px 34px #0002;
 }
 #boardCanvas { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 17px; cursor: crosshair; touch-action: manipulation; }
+.game-result {
+  position: absolute;
+  inset: 6px;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  border-radius: inherit;
+  background: #1818184d;
+  backdrop-filter: blur(2px);
+  animation: result-fade 360ms ease-out both;
+}
+.result-card {
+  --result-ink: #171717;
+  --result-paper: #f3f3f3;
+  --result-rim: #ffffffd9;
+  --stone-shift: 26px;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: min(100%, 310px);
+  padding: clamp(15px, 4vw, 30px);
+  border: 1px solid var(--result-rim);
+  border-radius: 27px;
+  background: radial-gradient(ellipse at 50% 0, #ffffff5c, transparent 68%), var(--result-paper);
+  color: var(--result-ink);
+  box-shadow: 0 18px 50px #0005, inset 0 1px 0 #ffffff80;
+  animation: result-settle 520ms cubic-bezier(.18, .7, .23, 1) both;
+}
+[data-outcome="loss"] .result-card {
+  --result-ink: #f3f3f3;
+  --result-paper: #242424;
+  --result-rim: #797979;
+  --stone-shift: -15px;
+  background: radial-gradient(ellipse at 50% 10%, #ffffff21, transparent 68%), var(--result-paper);
+}
+[data-outcome="draw"] .result-card { --stone-shift: 0px; --result-paper: #ddd; }
+.result-emblem { position: relative; width: 114px; height: 69px; display: flex; align-items: center; justify-content: center; }
+.result-emblem::before {
+  content: "";
+  position: absolute;
+  inset: 7px 0;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  transform: rotate(-20deg);
+  opacity: .22;
+  animation: result-wave 680ms ease-out both;
+}
+.result-stone {
+  position: relative;
+  width: 51px;
+  aspect-ratio: 1;
+  border: 1px solid #ffffff38;
+  border-radius: 50%;
+  box-shadow: 0 6px 12px #0005;
+  animation: result-stone-in 540ms cubic-bezier(.17, .72, .26, 1) both;
+}
+.result-stone-black { background: var(--black-stone); --stone-offset: calc(-1 * var(--stone-shift)); }
+.result-stone-white { background: var(--white-stone); --stone-offset: var(--stone-shift); margin-left: -10px; animation-delay: 55ms; }
+.result-card h2 { font-size: clamp(1.9rem, 5vw, 2.9rem); line-height: 1.1; letter-spacing: .08em; }
+.result-button { background: var(--result-ink); color: var(--result-paper); }
+.result-button:hover { opacity: .88; }
+.result-button:focus-visible { outline-color: var(--result-ink); }
+@keyframes result-fade { from { opacity: 0; } }
+@keyframes result-settle {
+  from { opacity: 0; transform: translateY(14px) scale(.94); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes result-wave { from { opacity: 0; transform: rotate(-20deg) scale(.55); } }
+@keyframes result-stone-in {
+  from { opacity: 0; transform: translateX(var(--stone-offset)) scale(.76); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-result, .result-card, .result-emblem::before, .result-stone { animation: none; }
+}
 .chat-panel { grid-area: chat; display: flex; flex-direction: column; gap: 9px; min-width: 0; height: clamp(240px, 36vw, 400px); padding: 14px; border-radius: 22px; }
 .chat-messages { min-height: 0; flex: 1; overflow: auto; overflow-wrap: anywhere; }
 .chat-msg { margin-bottom: 8px; font-size: .85rem; }

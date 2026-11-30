@@ -136,6 +136,16 @@
         <section class="board-section" aria-label="棋盘">
           <div class="board-wrapper">
             <canvas id="boardCanvas" width="640" height="640" tabindex="0" aria-label="五子棋棋盘，使用方向键选择位置，按回车或空格落子"></canvas>
+            <section id="gameResult" class="game-result hidden" aria-labelledby="resultTitle">
+              <div class="result-card">
+                <div class="result-emblem" aria-hidden="true">
+                  <span class="result-stone result-stone-black"></span>
+                  <span class="result-stone result-stone-white"></span>
+                </div>
+                <h2 id="resultTitle"></h2>
+                <button id="viewBoardBtn" class="btn result-button" type="button">查看棋盘</button>
+              </div>
+            </section>
           </div>
           <p id="boardExpansionHint" class="board-hint hidden">在外围虚线上的空位落子，棋盘会自动扩张。</p>
           <div id="boardPosition" class="sr-only" role="status"></div>

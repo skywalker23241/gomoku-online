@@ -36,6 +36,7 @@
   let ws = null;
   let reconnectTimer = null;
   let currentRoom = null;
+  let shownResult = null;
   let computerTimer;
   let hoverCell = null; // { row, col }
   let touchPreview = null;
@@ -99,6 +100,9 @@
   const rematchBtn = document.getElementById('rematchBtn');
 
   const boardCanvas = document.getElementById('boardCanvas');
+  const gameResult = document.getElementById('gameResult');
+  const resultTitle = document.getElementById('resultTitle');
+  const viewBoardBtn = document.getElementById('viewBoardBtn');
   const boardExpansionHint = document.getElementById('boardExpansionHint');
   const boardPosition = document.getElementById('boardPosition');
   const ctx = boardCanvas.getContext('2d');
@@ -426,6 +430,8 @@
     lobbyView.classList.remove('hidden');
     gameView.classList.add('hidden');
     connBadge.hidden = false;
+    shownResult = null;
+    hideResult();
   }
 
   function showGameView() {
@@ -608,6 +614,41 @@
 
   function playerColor() {
     return currentRoom.myRole === 'black' ? 1 : currentRoom.myRole === 'white' ? 2 : 0;
+  }
+
+  function hideResult() {
+    gameResult.classList.add('hidden');
+    boardCanvas.inert = false;
+  }
+
+  viewBoardBtn.addEventListener('click', () => {
+    hideResult();
+    boardCanvas.focus({ preventScroll: true });
+  });
+
+  function renderResult() {
+    const { status, winner, round, code } = currentRoom;
+    if (status !== 'finished' || !winner) {
+      shownResult = null;
+      hideResult();
+      return;
+    }
+
+    const key = `${code ?? 'practice'}:${round}`;
+    if (key === shownResult) return;
+    shownResult = key;
+
+    const color = playerColor();
+    const lost = color !== 0 && winner !== 'draw' && winner !== color;
+    gameResult.dataset.outcome = winner === 'draw' ? 'draw' : lost ? 'loss' : 'win';
+    resultTitle.textContent = winner === 'draw' ? '平局'
+      : color === 0 ? (winner === 1 ? '黑棋获胜' : '白棋获胜')
+        : lost ? '惜败' : '胜利';
+
+    const boardHadFocus = document.activeElement === boardCanvas;
+    gameResult.classList.remove('hidden');
+    boardCanvas.inert = true;
+    if (boardHadFocus) viewBoardBtn.focus({ preventScroll: true });
   }
 
   function startPracticeRound(role, previousRound) {
@@ -824,6 +865,7 @@
     }
 
     drawBoard();
+    renderResult();
   }
 
   // Board Geometry & Drawing
