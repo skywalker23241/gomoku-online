@@ -4,13 +4,14 @@
   } = gomoku;
 
   // Persistent identity per tab (survives refresh, isolates different tabs)
-  let playerId = sessionStorage.getItem('gomoku_player_id');
+  let playerId = sessionStorage.getItem('chess_player_id') || sessionStorage.getItem('gomoku_player_id');
   if (!playerId) {
     playerId = 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
-    sessionStorage.setItem('gomoku_player_id', playerId);
   }
+  sessionStorage.setItem('chess_player_id', playerId);
+  sessionStorage.setItem('gomoku_player_id', playerId);
 
-  let nickname = localStorage.getItem('gomoku_nickname') || `棋友${Math.floor(100 + Math.random() * 900)}`;
+  let nickname = localStorage.getItem('chess_nickname') || localStorage.getItem('gomoku_nickname') || `棋友${Math.floor(100 + Math.random() * 900)}`;
   const defaultSettings = {
     theme: 'system',
     preferredColor: 'black',
@@ -26,6 +27,7 @@
       if (typeof initial === 'boolean' && typeof saved[name] === 'boolean') settings[name] = saved[name];
     }
     if (['system', 'light', 'dark'].includes(saved.theme)) settings.theme = saved.theme;
+    else if (['system', 'light', 'dark'].includes(localStorage.getItem('chess_theme'))) settings.theme = localStorage.getItem('chess_theme');
     if (['black', 'white', 'random'].includes(saved.preferredColor)) settings.preferredColor = saved.preferredColor;
   } catch {
     // Keep defaults if the stored preferences cannot be read.
@@ -237,6 +239,7 @@
 
   function saveSettings() {
     localStorage.setItem('gomoku_settings', JSON.stringify(settings));
+    localStorage.setItem('chess_theme', settings.theme);
     touchPreview = null;
     applyTheme();
     if (currentRoom) renderRoomState();
@@ -333,15 +336,15 @@
   function getInviteUrl(roomCode) {
     const isLocalhost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     if (!isLocalhost) {
-      return `${location.origin}/?room=${roomCode}`;
+      return `${location.origin}/gomoku/?room=${roomCode}`;
     }
     if (publicUrl) {
-      return `${publicUrl}/?room=${roomCode}`;
+      return `${publicUrl}/gomoku/?room=${roomCode}`;
     }
     if (lanIps.length > 0) {
-      return `http://${lanIps[0]}:${serverPort}/?room=${roomCode}`;
+      return `http://${lanIps[0]}:${serverPort}/gomoku/?room=${roomCode}`;
     }
-    return `${location.origin}/?room=${roomCode}`;
+    return `${location.origin}/gomoku/?room=${roomCode}`;
   }
 
   // WebSocket Connection
@@ -393,13 +396,19 @@
         if (pendingAutoJoinRoom) {
           const code = pendingAutoJoinRoom;
           pendingAutoJoinRoom = null;
-          sendWS({ type: 'join_room', roomCode: code });
+          sendWS({ type: 'join_room', roomCode: code, gameType: 'gomoku' });
         }
         break;
       }
 
+      case 'room_redirect': {
+        sessionStorage.removeItem('gomoku_active_room');
+        location.href = `/${data.gameType}/?room=${encodeURIComponent(data.roomCode)}`;
+        break;
+      }
+
       case 'rooms_list': {
-        renderRoomsList(data.rooms || []);
+        renderRoomsList((data.rooms || []).filter((r) => !r.gameType || r.gameType === 'gomoku'));
         break;
       }
 
@@ -520,7 +529,7 @@
 
       item.querySelector('button').addEventListener('click', () => {
         syncNickname();
-        sendWS({ type: 'join_room', roomCode: r.code });
+        sendWS({ type: 'join_room', roomCode: r.code, gameType: 'gomoku' });
       });
 
       roomsList.appendChild(item);
@@ -531,6 +540,7 @@
     const val = nicknameInput.value.trim().slice(0, 16);
     if (val && val !== nickname) {
       nickname = val;
+      localStorage.setItem('chess_nickname', nickname);
       localStorage.setItem('gomoku_nickname', nickname);
       sendWS({ type: 'update_nickname', nickname });
     }
@@ -543,6 +553,7 @@
       return;
     }
     nickname = val;
+    localStorage.setItem('chess_nickname', nickname);
     localStorage.setItem('gomoku_nickname', nickname);
     sendWS({ type: 'update_nickname', nickname });
     showToast('昵称已更新');
@@ -554,7 +565,7 @@
 
   createRoomBtn.addEventListener('click', () => {
     syncNickname();
-    sendWS({ type: 'create_room', preferredColor: selectedColor() });
+    sendWS({ type: 'create_room', gameType: 'gomoku', preferredColor: selectedColor() });
   });
 
   practiceBtn.addEventListener('click', () => {
@@ -591,7 +602,7 @@
       return;
     }
     syncNickname();
-    sendWS({ type: 'join_room', roomCode: code });
+    sendWS({ type: 'join_room', roomCode: code, gameType: 'gomoku' });
   });
 
   roomCodeInput.addEventListener('keydown', (e) => {
@@ -1320,5 +1331,9 @@
   syncSettingsForm();
   selectDefaultColor();
   applyTheme();
+  if (new URLSearchParams(location.search).get('mode') === 'practice') {
+    const role = settings.preferredColor === 'random' ? (Math.random() < 0.5 ? 'black' : 'white') : settings.preferredColor;
+    startPracticeRound(role);
+  }
   connectWS();
 })();

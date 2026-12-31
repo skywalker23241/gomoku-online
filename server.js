@@ -3,7 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { WebSocketServer } = require('ws');
-const { createEmptyBoard, playMove, isDraw, checkWin } = require('./public/gomoku');
+const gomoku = require('./public/gomoku/gomoku');
+const xiangqi = require('./public/xiangqi/xiangqi');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -12,6 +13,8 @@ let publicUrl = process.env.PUBLIC_URL || '';
 
 const MIME_TYPES = {
   '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -82,7 +85,14 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  let filePath = pathname === '/' ? '/index.html' : pathname;
+  if (pathname === '/gomoku' || pathname === '/xiangqi') {
+    res.writeHead(301, { Location: `${pathname}/${urlObj.search}` });
+    res.end();
+    return;
+  }
+
+  let filePath = pathname;
+  if (filePath.endsWith('/')) filePath += 'index.html';
   const safePath = path.normalize(filePath).replace(/^(\.\.[/\\])+/, '');
   const fullPath = path.join(PUBLIC_DIR, safePath);
 
@@ -120,6 +130,30 @@ const wss = new WebSocketServer({ server });
 const rooms = new Map(); // roomCode -> Room
 const clients = new Map(); // ws -> { playerId, nickname, roomCode }
 
+function getGameMeta(gameType) {
+  if (gameType === 'xiangqi') {
+    return {
+      first: 'red',
+      second: 'black',
+      firstLabel: '红方',
+      secondLabel: '黑方',
+      gameLabel: '中国象棋',
+    };
+  }
+  return {
+    first: 'black',
+    second: 'white',
+    firstLabel: '黑棋',
+    secondLabel: '白棋',
+    gameLabel: '五子棋',
+  };
+}
+
+function getRoles(room) {
+  const meta = getGameMeta(room.gameType);
+  return [meta.first, meta.second];
+}
+
 function generateRoomCode() {
   for (let i = 0; i < 100; i++) {
     const code = String(Math.floor(1000 + Math.random() * 9000));
@@ -134,21 +168,51 @@ function send(ws, payload) {
   }
 }
 
+function initRoundState(room) {
+  if (room.gameType === 'xiangqi') {
+    room.board = xiangqi.createInitialBoard();
+    room.initialPosKey = xiangqi.boardToKey(room.board, xiangqi.RED);
+    room.history = [];
+    room.turn = xiangqi.RED;
+    room.inCheck = false;
+    room.halfMoveClock = 0;
+    room.winner = 0;
+    room.winType = '';
+    room.winReason = '';
+    room.winningLine = null;
+  } else {
+    room.board = gomoku.createEmptyBoard();
+    room.history = [];
+    room.turn = 1;
+    room.winner = 0;
+    room.winType = '';
+    room.winReason = '';
+    room.winningLine = null;
+  }
+  room.undoPending = null;
+  room.drawPending = null;
+  room.rematchRequests.clear();
+}
+
 function getLobbyRooms() {
   const list = [];
   for (const room of rooms.values()) {
-    const playerCount = (room.players.black ? 1 : 0) + (room.players.white ? 1 : 0);
+    const { first, second } = getGameMeta(room.gameType);
+    const playerCount = (room.players[first] ? 1 : 0) + (room.players[second] ? 1 : 0);
     if (playerCount > 0) {
-      const host = room.players.black || room.players.white;
-      list.push({
+      const host = room.players[first] || room.players[second];
+      const entry = {
         code: room.code,
+        gameType: room.gameType,
         hostName: host ? host.nickname : '未知玩家',
         playerCount,
         spectatorCount: room.spectators.length,
         status: room.status,
         round: room.round,
-        boardSize: room.board.length,
-      });
+        moveCount: room.history.length,
+      };
+      if (room.gameType === 'gomoku') entry.boardSize = room.board.length;
+      list.push(entry);
     }
   }
   return list;
@@ -163,42 +227,35 @@ function broadcastLobby() {
   }
 }
 
-function serializeRoomForClient(room, playerId) {
-  let myRole = 'spectator';
-  if (room.players.black && room.players.black.playerId === playerId) {
-    myRole = 'black';
-  } else if (room.players.white && room.players.white.playerId === playerId) {
-    myRole = 'white';
-  }
-
+function serializePlayer(room, player) {
+  if (!player) return null;
   return {
+    playerId: player.playerId,
+    nickname: player.nickname,
+    connected: player.connected,
+    score: room.scores[player.playerId] || 0,
+  };
+}
+
+function serializeRoomForClient(room, playerId) {
+  const { first, second } = getGameMeta(room.gameType);
+  let myRole = 'spectator';
+  if (room.players[first]?.playerId === playerId) myRole = first;
+  else if (room.players[second]?.playerId === playerId) myRole = second;
+
+  const base = {
     code: room.code,
-    status: room.status, // 'waiting' | 'playing' | 'finished'
+    gameType: room.gameType,
+    status: room.status,
     board: room.board,
-    history: room.history,
-    turn: room.turn, // 1 (black) | 2 (white)
-    winner: room.winner, // 0 | 1 | 2 | 'draw'
+    turn: room.turn,
+    winner: room.winner,
     winReason: room.winReason,
-    winningLine: room.winningLine,
     round: room.round,
     myRole,
     players: {
-      black: room.players.black
-        ? {
-            playerId: room.players.black.playerId,
-            nickname: room.players.black.nickname,
-            connected: room.players.black.connected,
-            score: room.scores[room.players.black.playerId] || 0,
-          }
-        : null,
-      white: room.players.white
-        ? {
-            playerId: room.players.white.playerId,
-            nickname: room.players.white.nickname,
-            connected: room.players.white.connected,
-            score: room.scores[room.players.white.playerId] || 0,
-          }
-        : null,
+      [first]: serializePlayer(room, room.players[first]),
+      [second]: serializePlayer(room, room.players[second]),
     },
     spectatorCount: room.spectators.length,
     undoPending: room.undoPending
@@ -210,27 +267,55 @@ function serializeRoomForClient(room, playerId) {
       : null,
     rematchRequests: Array.from(room.rematchRequests),
   };
+
+  if (room.gameType === 'xiangqi') {
+    base.history = room.history.map((m) => ({
+      from: m.from,
+      to: m.to,
+      piece: m.piece,
+      captured: m.captured,
+      color: m.color,
+      notation: m.notation,
+      inCheck: m.inCheck,
+    }));
+    base.inCheck = Boolean(room.inCheck);
+    base.halfMoveClock = room.halfMoveClock || 0;
+    base.winType = room.winType || '';
+    base.drawPending = room.drawPending
+      ? {
+          requesterRole: room.drawPending.requesterRole,
+          requesterName: room.drawPending.requesterName,
+        }
+      : null;
+  } else {
+    base.history = room.history;
+    base.winningLine = room.winningLine;
+  }
+
+  return base;
+}
+
+function sendToAllInRoom(room, payloadBuilder) {
+  const { first, second } = getGameMeta(room.gameType);
+  const deliver = (participant) => {
+    if (!participant?.ws) return;
+    send(participant.ws, typeof payloadBuilder === 'function' ? payloadBuilder(participant) : payloadBuilder);
+  };
+  deliver(room.players[first]);
+  deliver(room.players[second]);
+  for (const spec of room.spectators) deliver(spec);
 }
 
 function broadcastRoomState(room, extraEvent = null) {
-  const sendToParticipant = (participant) => {
-    if (!participant || !participant.ws) return;
-    send(participant.ws, {
-      type: 'room_state',
-      room: serializeRoomForClient(room, participant.playerId),
-      event: extraEvent,
-    });
-  };
-
-  sendToParticipant(room.players.black);
-  sendToParticipant(room.players.white);
-  for (const spec of room.spectators) {
-    sendToParticipant(spec);
-  }
+  sendToAllInRoom(room, (participant) => ({
+    type: 'room_state',
+    room: serializeRoomForClient(room, participant.playerId),
+    event: extraEvent,
+  }));
 }
 
 function broadcastRoomSystemMessage(room, text) {
-  const msg = {
+  sendToAllInRoom(room, {
     type: 'chat_message',
     message: {
       id: Date.now() + '-' + Math.random().toString(36).slice(2, 6),
@@ -238,12 +323,7 @@ function broadcastRoomSystemMessage(room, text) {
       text,
       time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
     },
-  };
-  if (room.players.black?.ws) send(room.players.black.ws, msg);
-  if (room.players.white?.ws) send(room.players.white.ws, msg);
-  for (const spec of room.spectators) {
-    if (spec.ws) send(spec.ws, msg);
-  }
+  });
 }
 
 function clearDisconnectTimer(player) {
@@ -254,9 +334,8 @@ function clearDisconnectTimer(player) {
 }
 
 function cleanupRoomIfEmpty(room) {
-  const hasBlack = Boolean(room.players.black);
-  const hasWhite = Boolean(room.players.white);
-  if (!hasBlack && !hasWhite && room.spectators.length === 0) {
+  const { first, second } = getGameMeta(room.gameType);
+  if (!room.players[first] && !room.players[second] && room.spectators.length === 0) {
     rooms.delete(room.code);
   }
 }
@@ -270,8 +349,6 @@ function removeClientFromRoom(ws, permanent = true) {
   if (!room) return;
 
   const { playerId } = clientInfo;
-
-  // Check spectators
   const specIdx = room.spectators.findIndex((s) => s.playerId === playerId);
   if (specIdx !== -1) {
     room.spectators.splice(specIdx, 1);
@@ -281,22 +358,25 @@ function removeClientFromRoom(ws, permanent = true) {
     return;
   }
 
-  for (const color of ['black', 'white']) {
-    const player = room.players[color];
+  const { first, second } = getGameMeta(room.gameType);
+  for (const role of [first, second]) {
+    const player = room.players[role];
     if (player && player.playerId === playerId) {
       if (permanent) {
         clearDisconnectTimer(player);
-        room.players[color] = null;
+        room.players[role] = null;
         room.undoPending = null;
+        room.drawPending = null;
         room.rematchRequests.clear();
 
         if (room.status === 'playing') {
-          const oppColor = color === 'black' ? 'white' : 'black';
-          if (room.players[oppColor]) {
+          const oppRole = role === first ? second : first;
+          if (room.players[oppRole]) {
             room.status = 'finished';
-            room.winner = oppColor === 'black' ? 1 : 2;
+            room.winner = oppRole === first ? 1 : 2;
+            room.winType = 'leave';
             room.winReason = `${player.nickname} 离开了房间`;
-            const oppId = room.players[oppColor].playerId;
+            const oppId = room.players[oppRole].playerId;
             room.scores[oppId] = (room.scores[oppId] || 0) + 1;
           } else {
             room.status = 'waiting';
@@ -313,15 +393,16 @@ function removeClientFromRoom(ws, permanent = true) {
         player.ws = null;
         clearDisconnectTimer(player);
         player.disconnectTimer = setTimeout(() => {
-          if (!player.connected && room.players[color]?.playerId === playerId) {
-            room.players[color] = null;
+          if (!player.connected && room.players[role]?.playerId === playerId) {
+            room.players[role] = null;
             if (room.status === 'playing') {
-              const oppColor = color === 'black' ? 'white' : 'black';
-              if (room.players[oppColor]) {
+              const oppRole = role === first ? second : first;
+              if (room.players[oppRole]) {
                 room.status = 'finished';
-                room.winner = oppColor === 'black' ? 1 : 2;
+                room.winner = oppRole === first ? 1 : 2;
+                room.winType = 'timeout';
                 room.winReason = `${player.nickname} 断线超时`;
-                const oppId = room.players[oppColor].playerId;
+                const oppId = room.players[oppRole].playerId;
                 room.scores[oppId] = (room.scores[oppId] || 0) + 1;
               }
             }
@@ -341,26 +422,20 @@ function removeClientFromRoom(ws, permanent = true) {
 }
 
 function resetGameForNewRound(room, swapColors = false) {
+  const { first, second } = getGameMeta(room.gameType);
   if (swapColors) {
-    const oldBlack = room.players.black;
-    const oldWhite = room.players.white;
-    room.players.black = oldWhite;
-    room.players.white = oldBlack;
+    const oldFirst = room.players[first];
+    const oldSecond = room.players[second];
+    room.players[first] = oldSecond;
+    room.players[second] = oldFirst;
   }
-  room.board = createEmptyBoard();
-  room.history = [];
-  room.turn = 1;
-  room.winner = 0;
-  room.winReason = '';
-  room.winningLine = null;
-  room.undoPending = null;
-  room.rematchRequests.clear();
+  initRoundState(room);
   room.round += 1;
-  room.status = room.players.black && room.players.white ? 'playing' : 'waiting';
+  room.status = room.players[first] && room.players[second] ? 'playing' : 'waiting';
 }
 
 wss.on('connection', (ws) => {
-  clients.set(ws, { playerId: null, nickname: '玩家', roomCode: null });
+  clients.set(ws, { playerId: null, nickname: '棋友', roomCode: null });
 
   ws.on('message', (raw) => {
     let data;
@@ -375,7 +450,9 @@ wss.on('connection', (ws) => {
 
     switch (data.type) {
       case 'auth': {
-        clientInfo.playerId = String(data.playerId || '').slice(0, 64) || `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        clientInfo.playerId =
+          String(data.playerId || '').slice(0, 64) ||
+          `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         clientInfo.nickname = String(data.nickname || '棋友').trim().slice(0, 16) || '棋友';
         send(ws, {
           type: 'auth_ok',
@@ -393,9 +470,9 @@ wss.on('connection', (ws) => {
         if (clientInfo.roomCode) {
           const room = rooms.get(clientInfo.roomCode);
           if (room) {
-            for (const c of ['black', 'white']) {
-              if (room.players[c]?.playerId === clientInfo.playerId) {
-                room.players[c].nickname = nick;
+            for (const role of getRoles(room)) {
+              if (room.players[role]?.playerId === clientInfo.playerId) {
+                room.players[role].nickname = nick;
               }
             }
             for (const s of room.spectators) {
@@ -413,32 +490,45 @@ wss.on('connection', (ws) => {
         break;
       }
 
+      case 'lookup_room': {
+        const code = String(data.roomCode || '').trim();
+        const room = rooms.get(code);
+        send(ws, {
+          type: 'room_lookup',
+          roomCode: code,
+          found: Boolean(room),
+          gameType: room ? room.gameType : null,
+        });
+        break;
+      }
+
       case 'create_room': {
         if (!clientInfo.playerId) break;
         if (clientInfo.roomCode) removeClientFromRoom(ws, true);
 
+        const gameType = data.gameType === 'xiangqi' ? 'xiangqi' : 'gomoku';
+        const { first, second } = getGameMeta(gameType);
         const code = generateRoomCode();
-        const preferred = data.preferredColor === 'white' ? 'white' : data.preferredColor === 'random' ? (Math.random() < 0.5 ? 'black' : 'white') : 'black';
+        const preferred =
+          data.preferredColor === second
+            ? second
+            : data.preferredColor === 'random'
+            ? Math.random() < 0.5
+              ? first
+              : second
+            : first;
 
         const room = {
           code,
+          gameType,
           status: 'waiting',
-          board: createEmptyBoard(),
-          history: [],
-          turn: 1,
-          winner: 0,
-          winReason: '',
-          winningLine: null,
           round: 1,
           scores: { [clientInfo.playerId]: 0 },
-          players: {
-            black: null,
-            white: null,
-          },
+          players: { [first]: null, [second]: null },
           spectators: [],
-          undoPending: null,
           rematchRequests: new Set(),
         };
+        initRoundState(room);
 
         room.players[preferred] = {
           playerId: clientInfo.playerId,
@@ -452,7 +542,7 @@ wss.on('connection', (ws) => {
         clientInfo.roomCode = code;
 
         broadcastRoomState(room);
-        broadcastRoomSystemMessage(room, `${clientInfo.nickname} 创建了房间 ${code}，等待室友加入...`);
+        broadcastRoomSystemMessage(room, `${clientInfo.nickname} 创建了房间 ${code}，等待棋友加入…`);
         broadcastLobby();
         break;
       }
@@ -466,16 +556,21 @@ wss.on('connection', (ws) => {
           break;
         }
 
+        if (data.gameType && data.gameType !== room.gameType) {
+          send(ws, { type: 'room_redirect', gameType: room.gameType, roomCode: room.code });
+          break;
+        }
+
         if (clientInfo.roomCode && clientInfo.roomCode !== code) {
           removeClientFromRoom(ws, true);
         }
 
         clientInfo.roomCode = code;
+        const { first, second, firstLabel } = getGameMeta(room.gameType);
 
-        // Reconnect check
         let reconnected = false;
-        for (const color of ['black', 'white']) {
-          const p = room.players[color];
+        for (const role of [first, second]) {
+          const p = room.players[role];
           if (p && p.playerId === clientInfo.playerId) {
             clearDisconnectTimer(p);
             p.ws = ws;
@@ -488,16 +583,16 @@ wss.on('connection', (ws) => {
         }
 
         if (!reconnected) {
-          if (!room.players.black) {
-            room.players.black = {
+          if (!room.players[first]) {
+            room.players[first] = {
               playerId: clientInfo.playerId,
               nickname: clientInfo.nickname,
               ws,
               connected: true,
               disconnectTimer: null,
             };
-          } else if (!room.players.white) {
-            room.players.white = {
+          } else if (!room.players[second]) {
+            room.players[second] = {
               playerId: clientInfo.playerId,
               nickname: clientInfo.nickname,
               ws,
@@ -505,7 +600,6 @@ wss.on('connection', (ws) => {
               disconnectTimer: null,
             };
           } else {
-            // Join as spectator
             if (!room.spectators.some((s) => s.playerId === clientInfo.playerId)) {
               room.spectators.push({
                 playerId: clientInfo.playerId,
@@ -523,16 +617,10 @@ wss.on('connection', (ws) => {
             room.scores[clientInfo.playerId] = 0;
           }
 
-          // Start game if both seats filled
-          if (room.players.black && room.players.white && room.status === 'waiting') {
-            room.board = createEmptyBoard();
-            room.history = [];
-            room.turn = 1;
-            room.winner = 0;
-            room.winReason = '';
-            room.winningLine = null;
+          if (room.players[first] && room.players[second] && room.status === 'waiting') {
+            initRoundState(room);
             room.status = 'playing';
-            broadcastRoomSystemMessage(room, `${clientInfo.nickname} 加入对局！黑棋先手，对局开始！`);
+            broadcastRoomSystemMessage(room, `${clientInfo.nickname} 加入对局！${firstLabel}先手，对局开始！`);
           } else {
             broadcastRoomSystemMessage(room, `${clientInfo.nickname} 加入了房间`);
           }
@@ -553,15 +641,16 @@ wss.on('connection', (ws) => {
       case 'swap_waiting_color': {
         const room = rooms.get(clientInfo.roomCode);
         if (!room || room.status !== 'waiting') break;
-        const isBlack = room.players.black?.playerId === clientInfo.playerId;
-        const isWhite = room.players.white?.playerId === clientInfo.playerId;
-        if (isBlack && !room.players.white) {
-          room.players.white = room.players.black;
-          room.players.black = null;
+        const { first, second } = getGameMeta(room.gameType);
+        const isFirst = room.players[first]?.playerId === clientInfo.playerId;
+        const isSecond = room.players[second]?.playerId === clientInfo.playerId;
+        if (isFirst && !room.players[second]) {
+          room.players[second] = room.players[first];
+          room.players[first] = null;
           broadcastRoomState(room);
-        } else if (isWhite && !room.players.black) {
-          room.players.black = room.players.white;
-          room.players.white = null;
+        } else if (isSecond && !room.players[first]) {
+          room.players[first] = room.players[second];
+          room.players[second] = null;
           broadcastRoomState(room);
         }
         break;
@@ -571,41 +660,95 @@ wss.on('connection', (ws) => {
         const room = rooms.get(clientInfo.roomCode);
         if (!room || room.status !== 'playing') break;
 
+        const { first, second, firstLabel, secondLabel } = getGameMeta(room.gameType);
         let myColor = 0;
-        if (room.players.black?.playerId === clientInfo.playerId) myColor = 1;
-        else if (room.players.white?.playerId === clientInfo.playerId) myColor = 2;
+        if (room.players[first]?.playerId === clientInfo.playerId) myColor = 1;
+        else if (room.players[second]?.playerId === clientInfo.playerId) myColor = 2;
         if (!myColor || room.turn !== myColor) break;
 
-        const boardSize = room.board.length;
-        if (data.boardSize !== undefined && data.boardSize !== boardSize) break;
-        const move = playMove(room, data.row, data.col, myColor);
-        if (!move) break;
-        const { row, col } = move;
+        if (room.gameType === 'xiangqi') {
+          const move = xiangqi.playMove(room, data.from, data.to, myColor);
+          if (!move) break;
 
-        // Clear any pending undo if opponent makes a move
-        room.undoPending = null;
+          room.undoPending = null;
+          room.drawPending = null;
 
-        const winningLine = checkWin(room.board, row, col, myColor);
-        if (winningLine) {
-          room.status = 'finished';
-          room.winner = myColor;
-          room.winningLine = winningLine;
-          const winnerPlayer = myColor === 1 ? room.players.black : room.players.white;
-          room.winReason = `${winnerPlayer.nickname} 五连胜出！`;
-          room.scores[winnerPlayer.playerId] = (room.scores[winnerPlayer.playerId] || 0) + 1;
-          broadcastRoomSystemMessage(room, `🎉 ${myColor === 1 ? '黑棋' : '白棋'} (${winnerPlayer.nickname}) 获胜！`);
-          broadcastRoomState(room, { kind: 'win', row, col, color: myColor });
-        } else if (isDraw(room)) {
-          room.status = 'finished';
-          room.winner = 'draw';
-          room.winReason = '棋盘已满，双方平局！';
-          broadcastRoomSystemMessage(room, '🤝 棋盘已满，双方平局！');
-          broadcastRoomState(room, { kind: 'draw', row, col, color: myColor });
+          const outcome = xiangqi.evaluateOutcome(room, myColor);
+          if (outcome) {
+            room.status = 'finished';
+            room.winner = outcome.winner;
+            room.winType = outcome.winType;
+            room.winReason = outcome.winReason;
+            if (outcome.winner === 1 || outcome.winner === 2) {
+              const winRole = outcome.winner === 1 ? first : second;
+              const winnerPlayer = room.players[winRole];
+              if (winnerPlayer) {
+                room.scores[winnerPlayer.playerId] = (room.scores[winnerPlayer.playerId] || 0) + 1;
+              }
+              broadcastRoomSystemMessage(room, `🎉 ${outcome.winReason}`);
+              broadcastRoomState(room, {
+                kind: 'win',
+                from: move.from,
+                to: move.to,
+                captured: Boolean(move.captured),
+                inCheck: move.inCheck,
+              });
+            } else {
+              broadcastRoomSystemMessage(room, `🤝 ${outcome.winReason}`);
+              broadcastRoomState(room, {
+                kind: 'draw',
+                from: move.from,
+                to: move.to,
+                captured: Boolean(move.captured),
+                inCheck: move.inCheck,
+              });
+            }
+          } else {
+            room.turn = myColor === 1 ? 2 : 1;
+            if (move.inCheck) {
+              broadcastRoomSystemMessage(room, `${xiangqi.sideName(myColor)}走出 ${move.notation}，将军！`);
+            }
+            broadcastRoomState(room, {
+              kind: 'move',
+              from: move.from,
+              to: move.to,
+              captured: Boolean(move.captured),
+              inCheck: move.inCheck,
+              piece: move.piece,
+            });
+          }
+          broadcastLobby();
         } else {
-          room.turn = myColor === 1 ? 2 : 1;
-          broadcastRoomState(room, { kind: 'move', row, col, color: myColor });
+          const boardSize = room.board.length;
+          if (data.boardSize !== undefined && data.boardSize !== boardSize) break;
+          const move = gomoku.playMove(room, data.row, data.col, myColor);
+          if (!move) break;
+          const { row, col } = move;
+
+          room.undoPending = null;
+
+          const winningLine = gomoku.checkWin(room.board, row, col, myColor);
+          if (winningLine) {
+            room.status = 'finished';
+            room.winner = myColor;
+            room.winningLine = winningLine;
+            const winnerPlayer = myColor === 1 ? room.players[first] : room.players[second];
+            room.winReason = `${winnerPlayer.nickname} 五连胜出！`;
+            room.scores[winnerPlayer.playerId] = (room.scores[winnerPlayer.playerId] || 0) + 1;
+            broadcastRoomSystemMessage(room, `🎉 ${myColor === 1 ? firstLabel : secondLabel} (${winnerPlayer.nickname}) 获胜！`);
+            broadcastRoomState(room, { kind: 'win', row, col, color: myColor });
+          } else if (gomoku.isDraw(room)) {
+            room.status = 'finished';
+            room.winner = 'draw';
+            room.winReason = '棋盘已满，双方平局！';
+            broadcastRoomSystemMessage(room, '🤝 棋盘已满，双方平局！');
+            broadcastRoomState(room, { kind: 'draw', row, col, color: myColor });
+          } else {
+            room.turn = myColor === 1 ? 2 : 1;
+            broadcastRoomState(room, { kind: 'move', row, col, color: myColor });
+          }
+          if (room.board.length !== boardSize) broadcastLobby();
         }
-        if (room.board.length !== boardSize) broadcastLobby();
         break;
       }
 
@@ -613,18 +756,18 @@ wss.on('connection', (ws) => {
         const room = rooms.get(clientInfo.roomCode);
         if (!room || room.status !== 'playing' || room.undoPending) break;
 
+        const { first, second } = getGameMeta(room.gameType);
         let myRole = null;
         let myColor = 0;
-        if (room.players.black?.playerId === clientInfo.playerId) {
-          myRole = 'black';
+        if (room.players[first]?.playerId === clientInfo.playerId) {
+          myRole = first;
           myColor = 1;
-        } else if (room.players.white?.playerId === clientInfo.playerId) {
-          myRole = 'white';
+        } else if (room.players[second]?.playerId === clientInfo.playerId) {
+          myRole = second;
           myColor = 2;
         }
         if (!myRole || room.history.length === 0) break;
 
-        // Check if requester has at least one move in history
         const hasMoved = room.history.some((m) => m.color === myColor);
         if (!hasMoved) {
           send(ws, { type: 'error', message: '你还没有落子，无法悔棋' });
@@ -651,26 +794,82 @@ wss.on('connection', (ws) => {
         const room = rooms.get(clientInfo.roomCode);
         if (!room || room.status !== 'playing' || !room.undoPending) break;
 
-        const isBlack = room.players.black?.playerId === clientInfo.playerId;
-        const isWhite = room.players.white?.playerId === clientInfo.playerId;
-        if (!isBlack && !isWhite) break;
+        const { first, second } = getGameMeta(room.gameType);
+        const isFirst = room.players[first]?.playerId === clientInfo.playerId;
+        const isSecond = room.players[second]?.playerId === clientInfo.playerId;
+        if (!isFirst && !isSecond) break;
 
-        const responderRole = isBlack ? 'black' : 'white';
+        const responderRole = isFirst ? first : second;
         if (responderRole === room.undoPending.requesterRole) break;
 
         const { steps, requesterName, requesterRole } = room.undoPending;
         room.undoPending = null;
 
         if (data.accept) {
-          for (let i = 0; i < steps && room.history.length > 0; i++) {
-            const popped = room.history.pop();
-            room.board[popped.row][popped.col] = 0;
+          if (room.gameType === 'xiangqi') {
+            xiangqi.undoMoves(room, steps);
+          } else {
+            for (let i = 0; i < steps && room.history.length > 0; i++) {
+              const popped = room.history.pop();
+              room.board[popped.row][popped.col] = 0;
+            }
           }
-          room.turn = requesterRole === 'black' ? 1 : 2;
+          room.turn = requesterRole === first ? 1 : 2;
           broadcastRoomSystemMessage(room, `✅ 同意了 ${requesterName} 的悔棋请求`);
           broadcastRoomState(room, { kind: 'undo' });
+          broadcastLobby();
         } else {
           broadcastRoomSystemMessage(room, `❌ 拒绝了 ${requesterName} 的悔棋请求`);
+          broadcastRoomState(room);
+        }
+        break;
+      }
+
+      case 'request_draw': {
+        const room = rooms.get(clientInfo.roomCode);
+        if (!room || room.gameType !== 'xiangqi' || room.status !== 'playing' || room.drawPending) break;
+
+        const { first, second } = getGameMeta(room.gameType);
+        let myRole = null;
+        if (room.players[first]?.playerId === clientInfo.playerId) myRole = first;
+        else if (room.players[second]?.playerId === clientInfo.playerId) myRole = second;
+        if (!myRole) break;
+
+        room.drawPending = {
+          requesterRole: myRole,
+          requesterName: clientInfo.nickname,
+        };
+        broadcastRoomSystemMessage(room, `🤝 ${clientInfo.nickname} 提议和棋`);
+        broadcastRoomState(room);
+        break;
+      }
+
+      case 'respond_draw': {
+        const room = rooms.get(clientInfo.roomCode);
+        if (!room || room.gameType !== 'xiangqi' || room.status !== 'playing' || !room.drawPending) break;
+
+        const { first, second } = getGameMeta(room.gameType);
+        const isFirst = room.players[first]?.playerId === clientInfo.playerId;
+        const isSecond = room.players[second]?.playerId === clientInfo.playerId;
+        if (!isFirst && !isSecond) break;
+
+        const responderRole = isFirst ? first : second;
+        if (responderRole === room.drawPending.requesterRole) break;
+
+        const { requesterName } = room.drawPending;
+        room.drawPending = null;
+
+        if (data.accept) {
+          room.status = 'finished';
+          room.winner = 'draw';
+          room.winType = 'draw_agreed';
+          room.winReason = '双方协议和棋';
+          room.undoPending = null;
+          broadcastRoomSystemMessage(room, '🤝 双方协议和棋！');
+          broadcastRoomState(room, { kind: 'draw' });
+          broadcastLobby();
+        } else {
+          broadcastRoomSystemMessage(room, `❌ 拒绝了 ${requesterName} 的和棋提议`);
           broadcastRoomState(room);
         }
         break;
@@ -680,25 +879,29 @@ wss.on('connection', (ws) => {
         const room = rooms.get(clientInfo.roomCode);
         if (!room || room.status !== 'playing') break;
 
+        const { first, second } = getGameMeta(room.gameType);
         let loserRole = null;
-        if (room.players.black?.playerId === clientInfo.playerId) loserRole = 'black';
-        else if (room.players.white?.playerId === clientInfo.playerId) loserRole = 'white';
+        if (room.players[first]?.playerId === clientInfo.playerId) loserRole = first;
+        else if (room.players[second]?.playerId === clientInfo.playerId) loserRole = second;
         if (!loserRole) break;
 
-        const winnerRole = loserRole === 'black' ? 'white' : 'black';
+        const winnerRole = loserRole === first ? second : first;
         const winnerPlayer = room.players[winnerRole];
         const loserPlayer = room.players[loserRole];
 
         room.status = 'finished';
-        room.winner = winnerRole === 'black' ? 1 : 2;
+        room.winner = winnerRole === first ? 1 : 2;
+        room.winType = 'resign';
         room.winReason = `${loserPlayer.nickname} 认输，${winnerPlayer.nickname} 获胜！`;
         room.undoPending = null;
+        room.drawPending = null;
         if (winnerPlayer) {
           room.scores[winnerPlayer.playerId] = (room.scores[winnerPlayer.playerId] || 0) + 1;
         }
 
         broadcastRoomSystemMessage(room, `🏳️ ${loserPlayer.nickname} 认输！${winnerPlayer.nickname} 获胜！`);
         broadcastRoomState(room, { kind: 'resign' });
+        broadcastLobby();
         break;
       }
 
@@ -706,21 +909,22 @@ wss.on('connection', (ws) => {
         const room = rooms.get(clientInfo.roomCode);
         if (!room || room.status !== 'finished') break;
 
+        const { first, second } = getGameMeta(room.gameType);
         let myRole = null;
-        if (room.players.black?.playerId === clientInfo.playerId) myRole = 'black';
-        else if (room.players.white?.playerId === clientInfo.playerId) myRole = 'white';
+        if (room.players[first]?.playerId === clientInfo.playerId) myRole = first;
+        else if (room.players[second]?.playerId === clientInfo.playerId) myRole = second;
         if (!myRole) break;
 
-        if (!room.players.black || !room.players.white) {
-          send(ws, { type: 'error', message: '对方已离开，等待新玩家加入' });
+        if (!room.players[first] || !room.players[second]) {
+          send(ws, { type: 'error', message: '对方已离开，等待新棋友加入' });
           break;
         }
 
         room.rematchRequests.add(myRole);
 
-        if (room.rematchRequests.has('black') && room.rematchRequests.has('white')) {
+        if (room.rematchRequests.has(first) && room.rematchRequests.has(second)) {
           resetGameForNewRound(room, true);
-          broadcastRoomSystemMessage(room, `🔄 第 ${room.round} 局开始！双方互换黑白先手`);
+          broadcastRoomSystemMessage(room, `🔄 第 ${room.round} 局开始！双方互换先手`);
           broadcastRoomState(room, { kind: 'rematch_start' });
           broadcastLobby();
         } else {
@@ -736,11 +940,12 @@ wss.on('connection', (ws) => {
         const text = String(data.text || '').trim().slice(0, 200);
         if (!text) break;
 
+        const { first, second } = getGameMeta(room.gameType);
         let role = 'spectator';
-        if (room.players.black?.playerId === clientInfo.playerId) role = 'black';
-        else if (room.players.white?.playerId === clientInfo.playerId) role = 'white';
+        if (room.players[first]?.playerId === clientInfo.playerId) role = first;
+        else if (room.players[second]?.playerId === clientInfo.playerId) role = second;
 
-        const payload = {
+        sendToAllInRoom(room, {
           type: 'chat_message',
           message: {
             id: Date.now() + '-' + Math.random().toString(36).slice(2, 6),
@@ -750,13 +955,7 @@ wss.on('connection', (ws) => {
             text,
             time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
           },
-        };
-
-        if (room.players.black?.ws) send(room.players.black.ws, payload);
-        if (room.players.white?.ws) send(room.players.white.ws, payload);
-        for (const spec of room.spectators) {
-          if (spec.ws) send(spec.ws, payload);
-        }
+        });
         break;
       }
     }
@@ -772,9 +971,9 @@ module.exports = server;
 
 if (isLocalServer) {
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`五子棋在线对战服务已启动: http://localhost:${PORT}`);
+    console.log(`在线棋室（五子棋 & 中国象棋）服务已启动: http://localhost:${PORT}`);
     getLanIps().forEach((ip) => {
-      console.log(`室友联机 (同一Wi-Fi/局域网): http://${ip}:${PORT}`);
+      console.log(`好友联机 (同一Wi-Fi/局域网): http://${ip}:${PORT}`);
     });
   });
 }

@@ -4,16 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#ededed" />
-  <title>五子棋 · 在线对弈</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='12' cy='16' r='9' fill='%23181818'/%3E%3Ccircle cx='21' cy='16' r='9' fill='%23f4f4f2' stroke='%23999'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/style.css?v=2" />
+  <title>在线棋室 · 五子棋 &amp; 中国象棋</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='12' cy='16' r='9' fill='%23181818'/%3E%3Ccircle cx='21' cy='16' r='9' fill='%23faf5ef' stroke='%23b52621' stroke-width='1.5'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/hub.css?v=1" />
 </head>
 <body>
   <div id="app">
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"></span>
-        <span>五子棋</span>
+        <span>在线棋室</span>
       </div>
       <div class="topbar-right">
         <div class="conn-badge" id="connBadge" role="status">
@@ -25,226 +25,94 @@
       </div>
     </header>
 
-    <main id="lobbyView" class="lobby-container">
-      <section class="lobby-grid" aria-label="对弈大厅">
-        <div class="lobby-hero">
-          <img class="hero-art" src="/gomoku-studio.webp" alt="" width="1440" height="900" fetchpriority="high" />
-          <div class="hero-copy">
-            <h1>五子棋对弈</h1>
-            <p>双人联机与人机对战</p>
+    <main class="hub-container">
+      <section class="games-grid" aria-label="选择棋种">
+        <article class="game-hero-card">
+          <img class="hero-art" src="/gomoku/gomoku-studio.webp" alt="" width="1440" height="900" fetchpriority="high" />
+          <div class="hero-content">
+            <span class="game-tag">15 × 15 → 25 × 25</span>
+            <h1>五子棋</h1>
+            <p>外围自动扩盘 · 双人联机 · 人机对战</p>
+            <div class="hero-actions">
+              <a class="btn btn-light" href="/gomoku/">进入五子棋</a>
+              <a class="btn btn-glass" href="/gomoku/?mode=practice">快速人机</a>
+            </div>
+          </div>
+        </article>
+
+        <article class="game-hero-card">
+          <img class="hero-art" src="/xiangqi/xiangqi-studio.webp" alt="" width="1440" height="810" fetchpriority="high" />
+          <div class="hero-content">
+            <span class="game-tag">中文纵线棋谱</span>
+            <h1>中国象棋</h1>
+            <p>完整规则 · 绝杀困毙 · 三档 AI</p>
+            <div class="hero-actions">
+              <a class="btn btn-light" href="/xiangqi/">进入象棋</a>
+              <a class="btn btn-glass" href="/xiangqi/?mode=practice">快速人机</a>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="card quick-bar" aria-label="加入房间与昵称">
+        <div class="quick-field">
+          <label for="roomCodeInput">加入房间</label>
+          <div class="input-row">
+            <input type="text" id="roomCodeInput" maxlength="2048" placeholder="输入房间号或粘贴邀请链接" autocomplete="off" autocapitalize="off" spellcheck="false" />
+            <button id="joinRoomBtn" class="btn btn-primary" type="button">加入</button>
           </div>
         </div>
-
-        <div class="lobby-actions card">
-          <div class="action-box">
-            <h2>开始对弈</h2>
-            <fieldset class="color-picker">
-              <legend>选择执棋颜色</legend>
-              <label class="radio-pill">
-                <input type="radio" name="prefColor" value="black" checked />
-                <span><i class="mini-stone black" aria-hidden="true"></i> 黑棋</span>
-              </label>
-              <label class="radio-pill">
-                <input type="radio" name="prefColor" value="white" />
-                <span><i class="mini-stone white" aria-hidden="true"></i> 白棋</span>
-              </label>
-              <label class="radio-pill">
-                <input type="radio" name="prefColor" value="random" />
-                <span>随机</span>
-              </label>
-            </fieldset>
-            <div class="start-buttons">
-              <button id="createRoomBtn" class="btn btn-primary">创建房间</button>
-              <button id="practiceBtn" class="btn btn-secondary">人机对战</button>
-            </div>
-          </div>
-          <div class="action-box">
-            <h2>加入房间</h2>
-            <div class="input-row">
-              <input type="text" id="roomCodeInput" maxlength="2048" placeholder="房间号或邀请链接" aria-label="房间号或邀请链接" autocomplete="off" autocapitalize="off" spellcheck="false" />
-              <button id="joinRoomBtn" class="btn btn-secondary">加入</button>
-            </div>
-          </div>
-          <div class="action-box">
-            <label for="nicknameInput">对弈昵称</label>
-            <div class="input-row">
-              <input type="text" id="nicknameInput" maxlength="16" placeholder="输入昵称" />
-              <button id="saveNicknameBtn" class="btn btn-secondary">保存</button>
-            </div>
+        <div class="quick-field">
+          <label for="nicknameInput">对弈昵称</label>
+          <div class="input-row">
+            <input type="text" id="nicknameInput" maxlength="16" placeholder="输入昵称" />
+            <button id="saveNicknameBtn" class="btn btn-secondary" type="button">保存</button>
           </div>
         </div>
       </section>
 
-      <section class="card rooms-card">
+      <section class="card rooms-card" aria-label="在线房间">
         <div class="rooms-header">
           <h2>在线房间</h2>
-          <button id="refreshRoomsBtn" class="btn btn-ghost">刷新</button>
+          <button id="refreshRoomsBtn" class="btn btn-ghost" type="button">刷新</button>
         </div>
         <div id="roomsList" class="rooms-list">
           <div class="empty-state">正在获取房间列表…</div>
         </div>
       </section>
+
       <div id="lanInfoBox" class="lan-banner hidden">
         <div><strong>联机地址</strong><span id="lanUrlText"></span></div>
-        <button id="copyLanUrlBtn" class="btn btn-secondary">复制网址</button>
-      </div>
-    </main>
-
-    <main id="gameView" class="game-container hidden">
-      <header class="room-bar">
-        <div class="room-bar-left">
-          <h1 id="roomTitle" tabindex="-1"><span id="roomTitleLabel">房间</span><strong id="displayRoomCode">----</strong></h1>
-          <span class="room-pill" id="displayRound">第 1 局</span>
-          <span class="room-pill" id="displayBoardSize">15 × 15</span>
-          <span class="room-pill hidden" id="displaySpecs">0 人观战</span>
-        </div>
-        <div class="room-bar-right">
-          <button id="copyInviteBtn" class="btn btn-primary">复制邀请链接</button>
-          <button id="leaveRoomBtn" class="btn btn-secondary">离开</button>
-        </div>
-      </header>
-
-      <div class="game-layout">
-        <div class="players-stack" aria-label="对局玩家">
-          <div class="player-card" id="blackCard">
-            <span class="stone-badge black" aria-hidden="true"></span>
-            <div class="player-identity">
-              <div class="player-name" id="blackName">等待加入</div>
-              <div class="player-meta">黑棋 · 先手</div>
-            </div>
-            <div class="player-score"><strong id="blackScore">0</strong> 胜</div>
-            <div class="turn-indicator hidden" id="blackTurnTag">落子中</div>
-          </div>
-          <div class="player-card" id="whiteCard">
-            <span class="stone-badge white" aria-hidden="true"></span>
-            <div class="player-identity">
-              <div class="player-name" id="whiteName">等待加入</div>
-              <div class="player-meta">白棋 · 后手</div>
-            </div>
-            <div class="player-score"><strong id="whiteScore">0</strong> 胜</div>
-            <div class="turn-indicator hidden" id="whiteTurnTag">落子中</div>
-          </div>
-        </div>
-
-        <div class="status-box" role="status">
-          <div id="statusMainText" class="status-main">等待对手加入</div>
-          <div id="statusSubText" class="status-sub">分享房间号或邀请链接</div>
-        </div>
-
-        <section class="board-section" aria-label="棋盘">
-          <div class="board-wrapper">
-            <canvas id="boardCanvas" width="640" height="640" tabindex="0" aria-label="五子棋棋盘，使用方向键选择位置，按回车或空格落子"></canvas>
-            <span id="moveRipple" aria-hidden="true"></span>
-            <section id="gameResult" class="game-result hidden" aria-labelledby="resultTitle">
-              <div class="result-card">
-                <div class="result-emblem" aria-hidden="true">
-                  <span class="result-stone result-stone-black"></span>
-                  <span class="result-stone result-stone-white"></span>
-                </div>
-                <h2 id="resultTitle"></h2>
-                <button id="viewBoardBtn" class="btn result-button" type="button">查看棋盘</button>
-              </div>
-            </section>
-          </div>
-          <p id="boardExpansionHint" class="board-hint hidden">在外围虚线上的空位落子，棋盘会自动扩张。</p>
-          <div id="boardPosition" class="sr-only" role="status"></div>
-        </section>
-
-        <div class="game-actions">
-          <div id="undoPromptBox" class="prompt-box hidden">
-            <p id="undoPromptText" role="status">对方请求悔棋，是否同意？</p>
-            <div class="prompt-actions">
-              <button id="acceptUndoBtn" class="btn btn-primary">同意悔棋</button>
-              <button id="rejectUndoBtn" class="btn btn-secondary">拒绝</button>
-            </div>
-          </div>
-          <div class="controls-grid">
-            <button id="swapColorBtn" class="btn btn-secondary btn-full hidden">切换黑白棋</button>
-            <button id="undoBtn" class="btn btn-secondary" disabled>悔棋</button>
-            <button id="resignBtn" class="btn btn-secondary" disabled>认输</button>
-            <button id="rematchBtn" class="btn btn-primary btn-full hidden">再来一局</button>
-          </div>
-        </div>
-
-        <aside class="chat-panel card" aria-labelledby="chatTitle">
-          <h2 id="chatTitle">对局聊天</h2>
-          <div id="chatMessages" class="chat-messages" role="log" aria-labelledby="chatTitle"></div>
-          <div class="quick-phrases">
-            <button class="phrase-btn" data-text="快点呀，等到花都谢了 ⏳">快点呀</button>
-            <button class="phrase-btn" data-text="这步妙啊！👍">这步妙啊</button>
-            <button class="phrase-btn" data-text="手滑了，让我悔一步 😅">手滑了</button>
-            <button class="phrase-btn" data-text="承让了！🤝">承让了</button>
-          </div>
-          <form id="chatForm" class="input-row">
-            <input type="text" id="chatInput" maxlength="200" placeholder="输入消息" aria-label="聊天消息" autocomplete="off" />
-            <button type="submit" class="btn btn-primary">发送</button>
-          </form>
-        </aside>
+        <button id="copyLanUrlBtn" class="btn btn-secondary" type="button">复制网址</button>
       </div>
     </main>
   </div>
+
   <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
     <div class="settings-header">
-      <h2 id="settingsTitle">游戏设置</h2>
+      <h2 id="settingsTitle">棋室设置</h2>
       <form method="dialog">
         <button class="btn btn-secondary">关闭</button>
       </form>
     </div>
     <form id="settingsForm">
       <fieldset>
-        <legend>对弈偏好</legend>
+        <legend>通用偏好</legend>
         <label class="setting-row">
-          <span>主题</span>
+          <span>主题<small>同步应用于五子棋与象棋</small></span>
           <select name="theme">
             <option value="system">跟随系统</option>
             <option value="light">浅色</option>
             <option value="dark">深色</option>
           </select>
         </label>
-        <label class="setting-row">
-          <span>默认执棋颜色<small>开局时预选的颜色</small></span>
-          <select name="preferredColor">
-            <option value="black">黑棋</option>
-            <option value="white">白棋</option>
-            <option value="random">随机</option>
-          </select>
-        </label>
-        <label class="setting-row">
-          <span>游戏音效</span>
-          <input type="checkbox" name="sound" role="switch" />
-        </label>
-      </fieldset>
-      <fieldset>
-        <legend>棋盘</legend>
-        <label class="setting-row">
-          <span>显示棋盘坐标</span>
-          <input type="checkbox" name="coordinates" role="switch" />
-        </label>
-        <label class="setting-row">
-          <span>标记最新一手</span>
-          <input type="checkbox" name="lastMove" role="switch" />
-        </label>
-        <label class="setting-row">
-          <span>触屏落子确认<small>先轻点预览，再点同一位置落子</small></span>
-          <input type="checkbox" name="confirmTouch" role="switch" />
-        </label>
       </fieldset>
     </form>
-    <details class="game-rules">
-      <summary>玩法与操作</summary>
-      <ul>
-        <li>黑棋先手，双方轮流在空白交叉点落子。</li>
-        <li>每局从 15 × 15 开始。在外围虚线上的点位落子，四边各扩一格，最大 25 × 25。悔棋保留已扩张的棋盘。</li>
-        <li>横、竖或斜向连成五颗及以上即获胜。棋盘下满且无人获胜则为平局。</li>
-        <li>创建房间后，分享房间号或邀请链接。加入时可以粘贴链接，房间坐满后仍可观战。</li>
-        <li>用方向键选点，按回车或空格落子。联机悔棋需要对方同意，人机悔棋会撤回至你上一次落子前。</li>
-      </ul>
-    </details>
     <footer class="settings-footer">
-      <small>设置自动保存在此浏览器</small>
-      <button id="resetSettingsBtn" class="btn btn-ghost" type="button">恢复默认</button>
+      <small>进入任意棋种后可调整音效、棋盘坐标与难度等细节设置</small>
     </footer>
   </dialog>
+
   <dialog id="workView" class="work-view" aria-labelledby="workViewTitle" data-icon="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMElEQVR4nGNgGDTAMCX8PymYIs0YhlDVgK+/vsMxOh8mNuqCQe8FQ3qlRrLzDNUBAFGhcfTPDTNyAAAAAElFTkSuQmCC">
     <header class="work-header">
       <div>
@@ -273,8 +141,8 @@
       </table>
     </div>
   </dialog>
+
   <div id="toastContainer" class="toast-container" role="status"></div>
-  <script src="/gomoku.js?v=2" defer></script>
-  <script src="/app.js?v=2" defer></script>
+  <script src="/hub.js?v=1" defer></script>
 </body>
 </html>
